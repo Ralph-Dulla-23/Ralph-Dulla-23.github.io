@@ -1,11 +1,11 @@
 {
-  "updatedAt": "2026-11-30T14:43:00.962Z",
+  "updatedAt": "2026-12-01T22:04:24.630Z",
   "steamId64": "76561198417375364",
   "personaName": "Liz Buxbaum",
   "realName": "SimpingKato",
   "profileUrl": "https://steamcommunity.com/profiles/76561198417375364/",
-  "onlineState": "online",
-  "stateMessage": "Online",
+  "onlineState": "offline",
+  "stateMessage": "Offline",
   "currentGame": null,
   "currentGameAppId": null,
   "avatarUrl": "https://avatars.fastly.steamstatic.com/6afecbb25e5641aa4bcfd1ea6128ef4b149e4d40_full.jpg",
@@ -13,13 +13,13 @@
   "summary": "ok I pull up",
   "hoursPlayed2Wk": 0,
   "totalGames": 1,
-  "totalHours": 43,
+  "totalHours": 46,
   "recentGames": [
     {
       "appId": "1422450",
       "name": "Deadlock",
-      "playtime2WkHours": 16.6,
-      "playtimeForeverHours": 43,
+      "playtime2WkHours": 17,
+      "playtimeForeverHours": 46,
       "iconUrl": "https://shared.fastly.steamstatic.com/community_assets/images/apps/1422450/f6da1420a173324d49bcd470fa3eee781ad0fa5e.jpg",
       "logoUrl": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1422450/88b400eca727f0547232b49b3e62827f07900c77/capsule_184x69.jpg?t=1790716179",
       "storeUrl": "https://store.steampowered.com/app/1422450"
