@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-18T10:11:34.103Z",
+  "updatedAt": "2026-12-19T09:44:37.666Z",
   "steamId64": "76561198417375364",
   "personaName": "Liz Buxbaum",
   "realName": "SimpingKato",
@@ -8,20 +8,20 @@
   "stateMessage": "Offline",
   "currentGame": null,
   "currentGameAppId": null,
-  "avatarUrl": "https://avatars.akamai.steamstatic.com/6afecbb25e5641aa4bcfd1ea6128ef4b149e4d40_full.jpg",
+  "avatarUrl": "https://avatars.fastly.steamstatic.com/6afecbb25e5641aa4bcfd1ea6128ef4b149e4d40_full.jpg",
   "memberSince": "September 1, 2017",
   "summary": "ok I pull up",
   "hoursPlayed2Wk": 0,
   "totalGames": 2,
-  "totalHours": 78,
+  "totalHours": 79,
   "recentGames": [
     {
       "appId": "1422450",
       "name": "Deadlock",
-      "playtime2WkHours": 19.8,
-      "playtimeForeverHours": 69,
-      "iconUrl": "https://shared.akamai.steamstatic.com/community_assets/images/apps/1422450/f6da1420a173324d49bcd470fa3eee781ad0fa5e.jpg",
-      "logoUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1422450/88b400eca727f0547232b49b3e62827f07900c77/capsule_184x69.jpg?t=1790716179",
+      "playtime2WkHours": 19.5,
+      "playtimeForeverHours": 70,
+      "iconUrl": "https://shared.fastly.steamstatic.com/community_assets/images/apps/1422450/f6da1420a173324d49bcd470fa3eee781ad0fa5e.jpg",
+      "logoUrl": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1422450/88b400eca727f0547232b49b3e62827f07900c77/capsule_184x69.jpg?t=1790716179",
       "storeUrl": "https://store.steampowered.com/app/1422450"
     },
     {
@@ -29,8 +29,8 @@
       "name": "Path of Exile 2",
       "playtime2WkHours": 9,
       "playtimeForeverHours": 9,
-      "iconUrl": "https://shared.akamai.steamstatic.com/community_assets/images/apps/2694490/fa8ff2005f65d0cbc7403a5b18ca77c0bbc9d05a.jpg",
-      "logoUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2694490/1045360d7ccbcaf236ca2e662786ec537f4b965f/capsule_184x69.jpg?t=1797031047",
+      "iconUrl": "https://shared.fastly.steamstatic.com/community_assets/images/apps/2694490/fa8ff2005f65d0cbc7403a5b18ca77c0bbc9d05a.jpg",
+      "logoUrl": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2694490/1045360d7ccbcaf236ca2e662786ec537f4b965f/capsule_184x69.jpg?t=1797031047",
       "storeUrl": "https://store.steampowered.com/app/2694490"
     }
   ],
