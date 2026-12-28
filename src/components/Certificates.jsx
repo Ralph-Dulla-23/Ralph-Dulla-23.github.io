@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useScrollAnimation } from '../hooks/useScrollAnimation';
 import { lenisRef } from '../lib/scrollController';
+import { acquireBodyScrollLock } from '../lib/scrollLock';
+import { hasImageFailed, markImageFailed } from '../lib/imageCache';
 
 const certificates = [
     {
@@ -53,30 +55,35 @@ const INITIAL_COUNT = 2;
 const Certificates = () => {
     const animRef = useScrollAnimation();
     const [selectedCert, setSelectedCert] = useState(null);
+    const [certImgError, setCertImgError] = useState(false);
     const [showAll, setShowAll] = useState(false);
 
-    const openModal = (cert) => setSelectedCert(cert);
-    const closeModal = () => setSelectedCert(null);
+    const openModal = (cert) => {
+        setCertImgError(false);
+        setSelectedCert(cert);
+    };
+    const closeModal = () => {
+        setSelectedCert(null);
+        setCertImgError(false);
+    };
 
     useEffect(() => {
-        if (selectedCert) {
-            lenisRef.current?.stop();
-            const originalOverflow = document.body.style.overflow;
-            document.body.style.overflow = 'hidden';
+        if (!selectedCert) return undefined;
+        lenisRef.current?.stop();
+        const releaseScrollLock = acquireBodyScrollLock();
 
-            const handleKeyDown = (e) => {
-                if (e.key === 'Escape') {
-                    closeModal();
-                }
-            };
-            window.addEventListener('keydown', handleKeyDown);
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                closeModal();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
 
-            return () => {
-                lenisRef.current?.start();
-                document.body.style.overflow = originalOverflow;
-                window.removeEventListener('keydown', handleKeyDown);
-            };
-        }
+        return () => {
+            lenisRef.current?.start();
+            releaseScrollLock();
+            window.removeEventListener('keydown', handleKeyDown);
+        };
     }, [selectedCert]);
 
     const visibleCerts = showAll ? certificates : certificates.slice(0, INITIAL_COUNT);
@@ -93,8 +100,9 @@ const Certificates = () => {
                     {visibleCerts.map((cert, index) => (
                         <button
                             key={index}
+                            type="button"
                             onClick={() => openModal(cert)}
-                            className="group text-left p-5 rounded-lg bg-white dark:bg-gray-900 border border-border dark:border-gray-800 hover:border-black/30 dark:hover:border-gray-500 transition-all duration-200 shadow-sm hover:shadow-md dark:shadow-none cursor-pointer hover:-translate-y-0.5"
+                            className="group text-left p-5 rounded-lg bg-white dark:bg-gray-900 border border-border dark:border-gray-800 hover:border-black/30 dark:hover:border-gray-500 transition-transform duration-200 motion-reduce:transition-none shadow-sm dark:shadow-none cursor-pointer hover:-translate-y-0.5"
                         >
                             <div className="flex items-start justify-between gap-3">
                                 <div className="flex-1 min-w-0">
@@ -141,7 +149,7 @@ const Certificates = () => {
             {/* Modal Viewer — rendered via portal to escape main container */}
             {selectedCert && createPortal(
                 <div
-                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 animate-fade-in"
+                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3 sm:p-4 animate-fade-in"
                     onClick={closeModal}
                 >
                     <div
@@ -168,8 +176,9 @@ const Certificates = () => {
                                     Open ↗
                                 </a>
                                 <button
+                                    type="button"
                                     onClick={closeModal}
-                                    className="p-1.5 rounded-md text-secondary dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+                                    className="min-w-[44px] min-h-[44px] p-2 rounded-md text-secondary dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer flex items-center justify-center"
                                     aria-label="Close modal"
                                 >
                                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -182,12 +191,41 @@ const Certificates = () => {
                         {/* Modal Content */}
                         <div className="overflow-auto flex-1">
                             {selectedCert.type === 'image' ? (
-                                <div className="p-3 sm:p-5 flex items-center justify-center bg-gray-50/50 dark:bg-gray-950/40">
-                                    <img
-                                        src={selectedCert.file}
-                                        alt={selectedCert.title}
-                                        className="w-full h-auto max-h-[75vh] object-contain rounded-md"
-                                    />
+                                <div className="p-3 sm:p-5 flex items-center justify-center bg-gray-50/50 dark:bg-gray-950/40 min-h-[240px]">
+                                    {!certImgError && !hasImageFailed(selectedCert.file) ? (
+                                        <img
+                                            src={selectedCert.file}
+                                            alt={selectedCert.title}
+                                            className="w-full h-auto max-h-[75vh] object-contain rounded-md"
+                                            onError={() => {
+                                                markImageFailed(selectedCert.file);
+                                                setCertImgError(true);
+                                            }}
+                                            onLoad={(e) => {
+                                                if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                                    markImageFailed(selectedCert.file);
+                                                    setCertImgError(true);
+                                                }
+                                            }}
+                                        />
+                                    ) : (
+                                        <div className="flex flex-col items-center justify-center gap-3 py-10 px-4 text-center">
+                                            <p className="text-sm font-medium text-primary dark:text-gray-200">
+                                                Certificate image preview unavailable
+                                            </p>
+                                            <p className="text-xs text-secondary dark:text-gray-400">
+                                                {selectedCert.title} · {selectedCert.issuer}
+                                            </p>
+                                            <a
+                                                href={selectedCert.file}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-md bg-primary text-white dark:bg-white dark:text-gray-900 text-xs font-medium hover:opacity-90 transition-opacity"
+                                            >
+                                                Open Certificate ↗
+                                            </a>
+                                        </div>
+                                    )}
                                 </div>
                             ) : (
                                 <div className="flex flex-col h-full">

@@ -4,6 +4,7 @@ import { generateId } from '../domain/id';
 import { useAuth } from './AuthContext';
 import { getDiaryRepository, updateBookProgress } from '../lib/db';
 import { getCurrentLocalDateKey } from '../domain/dates';
+import { recordClientError } from '../lib/errorTelemetry';
 
 const TIMER_STORAGE_KEY = 'canonical_active_activity_timer';
 const LEGACY_STORAGE_KEY = 'active_reading_timer';
@@ -42,7 +43,7 @@ export function ActivityTimerProvider({ children }) {
                 };
             }
         } catch (e) {
-            console.error('Error hydrating timer from storage:', e);
+            recordClientError('timer.hydrate', e);
         }
         return null;
     });
@@ -69,7 +70,7 @@ export function ActivityTimerProvider({ children }) {
                 localStorage.removeItem(LEGACY_STORAGE_KEY);
             }
         } catch (e) {
-            console.error('Error persisting timer:', e);
+            recordClientError('timer.persist', e);
         }
     }, [activeTimer]);
 
@@ -85,16 +86,24 @@ export function ActivityTimerProvider({ children }) {
         return baseSeconds;
     }, [activeTimer]);
 
-    const startTimer = useCallback(({ mediaType = 'book', itemId, itemTitle = 'Activity', itemCover = '', fromPage = 0, totalPages = null, fromHours = 0, force = false }) => {
-        // Reopen the same ongoing session; never silently replace its elapsed time.
+    const startTimer = useCallback(({ mediaType = 'book', itemId, itemTitle = 'Activity', itemAuthor = '', itemCover = '', fromPage = 0, totalPages = null, fromHours = 0, force = false }) => {
+        // Reopen the same ongoing session; automatically resume if paused.
         if (activeTimer && !force) {
             const sameItem = activeTimer.itemId === String(itemId) && activeTimer.mediaType === mediaType;
             if (sameItem && ['running', 'paused'].includes(activeTimer.state)) {
+                if (activeTimer.state === 'paused') {
+                    const now = Date.now();
+                    setActiveTimer((curr) =>
+                        curr && curr.state === 'paused'
+                            ? { ...curr, state: 'running', runningSinceEpochMs: now, updatedAtISO: new Date(now).toISOString() }
+                            : curr
+                    );
+                }
                 setFocusVisible(true);
                 return { resumed: true, timer: activeTimer };
             }
             setTimerConflict({
-                incoming: { mediaType, itemId, itemTitle, itemCover, fromPage, totalPages, fromHours },
+                incoming: { mediaType, itemId, itemTitle, itemAuthor, itemCover, fromPage, totalPages, fromHours },
                 current: activeTimer,
             });
             return { conflict: true, current: activeTimer };
@@ -107,7 +116,9 @@ export function ActivityTimerProvider({ children }) {
             mediaType: mediaType === 'game' ? 'game' : 'book',
             itemId: String(itemId),
             itemTitle,
+            itemAuthor,
             itemCover,
+            goalMinutes: 0,
             state: 'running',
             startedAtISO: new Date(now).toISOString(),
             accumulatedActiveMs: 0,
@@ -183,18 +194,25 @@ export function ActivityTimerProvider({ children }) {
         setFocusVisible(false);
     }, []);
 
+    const setTimerGoalMinutes = useCallback((mins) => {
+        const clean = Math.max(0, Number(mins) || 0);
+        setActiveTimer((curr) => (curr ? { ...curr, goalMinutes: clean, updatedAtISO: new Date().toISOString() } : curr));
+    }, []);
+
     const cancelReview = useCallback(() => {
+        const now = Date.now();
         setActiveTimer((curr) => {
             if (!curr) return null;
             return {
                 ...curr,
-                state: 'paused',
-                updatedAtISO: new Date().toISOString(),
+                state: 'running',
+                runningSinceEpochMs: now,
+                updatedAtISO: new Date(now).toISOString(),
             };
         });
         setIsModalOpen(false);
-        setFocusVisible((prev) => prev && activeTimer?.mediaType === 'book');
-    }, [activeTimer?.mediaType]);
+        setFocusVisible(true);
+    }, []);
 
     const saveSession = useCallback(async (reviewPayload = {}) => {
         if (!activeTimer || savingRef.current) return;
@@ -219,6 +237,8 @@ export function ActivityTimerProvider({ children }) {
                 id: sessionId, // Stable for retries: never create a duplicate on retry.
                 libraryItemId: currentTimer.itemId,
                 mediaType: currentTimer.mediaType,
+                itemTitle: currentTimer.itemTitle || (currentTimer.mediaType === 'book' ? 'Reading session' : 'Gaming session'),
+                itemCover: currentTimer.itemCover || '',
                 source: 'timer',
                 startedAt: currentTimer.startedAtISO || new Date().toISOString(),
                 date: reviewPayload.date || getCurrentLocalDateKey(),
@@ -261,6 +281,7 @@ export function ActivityTimerProvider({ children }) {
                 mediaType: currentTimer.mediaType,
                 itemId: currentTimer.itemId,
                 itemTitle: currentTimer.itemTitle,
+                itemAuthor: currentTimer.itemAuthor || '',
                 itemCover: currentTimer.itemCover,
                 sessionId,
                 date: sessionData.date,
@@ -275,7 +296,7 @@ export function ActivityTimerProvider({ children }) {
             setIsModalOpen(false);
             return { success: true, sessionId };
         } catch (err) {
-            console.error('Failed to save session, preserving review draft:', err);
+            recordClientError('timer.save_session', err, { mediaType: currentTimer.mediaType });
             // Revert state back to review on failure to preserve unsaved draft
             setActiveTimer((curr) => ({
                 ...curr,
@@ -313,6 +334,7 @@ export function ActivityTimerProvider({ children }) {
         startTimer,
         pauseTimer,
         resumeTimer,
+        setTimerGoalMinutes,
         openReview,
         cancelReview,
         saveSession,
@@ -327,6 +349,7 @@ export function ActivityTimerProvider({ children }) {
         startTimer,
         pauseTimer,
         resumeTimer,
+        setTimerGoalMinutes,
         openReview,
         cancelReview,
         saveSession,

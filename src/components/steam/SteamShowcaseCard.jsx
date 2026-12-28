@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import { BsSteam, BsBoxArrowUpRight, BsClock, BsController, BsCalendar3 } from 'react-icons/bs';
 import { loadSteamStats, getSteamOnlineStatusConfig, DEFAULT_PROFILE_URL } from '../../lib/steam';
+import { hasImageFailed, markImageFailed } from '../../lib/imageCache';
 
 export default function SteamShowcaseCard({ className = '', onFilterSteam = null }) {
     const [steam, setSteam] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [avatarError, setAvatarError] = useState(false);
     const [imageErrors, setImageErrors] = useState({});
 
     useEffect(() => {
@@ -51,22 +53,34 @@ export default function SteamShowcaseCard({ className = '', onFilterSteam = null
         (g) => g.appId !== '480' && g.name && g.name !== 'Spacewar'
     );
 
+    const showAvatar = Boolean(steam.avatarUrl) && !avatarError && !hasImageFailed(steam.avatarUrl);
+
     return (
         <section
             aria-label="Steam Gaming Profile"
-            className={`overflow-hidden bg-white dark:bg-gray-900 border border-gray-200/90 dark:border-gray-800 rounded-2xl p-6 shadow-sm transition-all duration-300 hover:shadow-md ${className}`}
+            className={`overflow-hidden bg-white dark:bg-gray-900 border border-gray-200/90 dark:border-gray-800 rounded-2xl p-6 shadow-sm ${className}`}
         >
             {/* Header: Avatar, Name, Status, and Steam Profile Link */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div className="flex items-center gap-4">
                     {/* Fixed 64x64 Avatar with precisely anchored status dot */}
                     <div className="relative w-16 h-16 flex-shrink-0">
-                        {steam.avatarUrl ? (
+                        {showAvatar ? (
                             <img
                                 src={steam.avatarUrl}
                                 alt={steam.personaName}
                                 className="w-16 h-16 rounded-full object-cover ring-2 ring-gray-100 dark:ring-gray-800 shadow-sm"
                                 loading="lazy"
+                                onError={() => {
+                                    markImageFailed(steam.avatarUrl);
+                                    setAvatarError(true);
+                                }}
+                                onLoad={(e) => {
+                                    if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                        markImageFailed(steam.avatarUrl);
+                                        setAvatarError(true);
+                                    }
+                                }}
                             />
                         ) : (
                             <div className="w-16 h-16 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center">
@@ -114,9 +128,9 @@ export default function SteamShowcaseCard({ className = '', onFilterSteam = null
                         href={profileUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#171a21] hover:bg-[#222936] text-white text-xs font-semibold transition-all duration-200 shadow-sm cursor-pointer group"
+                        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#171a21] hover:bg-[#222936] text-white text-xs font-semibold transition-colors duration-200 shadow-sm cursor-pointer group"
                     >
-                        <BsSteam className="w-3.5 h-3.5 text-blue-300 group-hover:scale-110 transition-transform" />
+                        <BsSteam className="w-3.5 h-3.5 text-blue-300 group-hover:scale-110 transition-transform motion-reduce:transition-none" />
                         <span>Steam Profile</span>
                         <BsBoxArrowUpRight className="w-2.5 h-2.5 opacity-70 group-hover:opacity-100" />
                     </a>
@@ -127,8 +141,8 @@ export default function SteamShowcaseCard({ className = '', onFilterSteam = null
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
                 <div
                     onClick={onFilterSteam}
-                    className={`bg-gray-50/80 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800 rounded-xl p-3 text-center transition-all ${
-                        onFilterSteam ? 'cursor-pointer hover:border-purple-300 dark:hover:border-purple-700 hover:shadow-sm' : ''
+                    className={`bg-gray-50/80 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800 rounded-xl p-3 text-center transition-colors ${
+                        onFilterSteam ? 'cursor-pointer hover:border-purple-300 dark:hover:border-purple-700' : ''
                     }`}
                 >
                     <span className="text-[11px] font-medium text-secondary dark:text-gray-400 flex items-center justify-center gap-1.5">
@@ -185,24 +199,35 @@ export default function SteamShowcaseCard({ className = '', onFilterSteam = null
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                         {validRecentGames.map((game) => {
-                            const hasError = imageErrors[game.appId];
+                            const gameKey = game.appId || game.name;
+                            const hasError = imageErrors[gameKey];
                             const headerSrc =
                                 game.logoUrl ||
                                 (game.appId
                                     ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${game.appId}/header.jpg`
                                     : '');
+                            const showHeader = Boolean(headerSrc) && !hasError && !hasImageFailed(headerSrc);
 
                             return (
                                 <div
-                                    key={game.appId || game.name}
+                                    key={gameKey}
                                     className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-gray-50/60 dark:bg-gray-800/40 hover:bg-gray-100 dark:hover:bg-gray-800/70 border border-gray-100 dark:border-gray-800/80 transition-colors group"
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0">
-                                        {headerSrc && !hasError ? (
+                                        {showHeader ? (
                                             <img
                                                 src={headerSrc}
                                                 alt={game.name}
-                                                onError={() => handleImageError(game.appId)}
+                                                onError={() => {
+                                                    markImageFailed(headerSrc);
+                                                    handleImageError(gameKey);
+                                                }}
+                                                onLoad={(e) => {
+                                                    if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                                        markImageFailed(headerSrc);
+                                                        handleImageError(gameKey);
+                                                    }
+                                                }}
                                                 className="w-14 h-8 object-cover rounded-md flex-shrink-0 bg-gray-200 dark:bg-gray-700 shadow-xs"
                                                 loading="lazy"
                                             />

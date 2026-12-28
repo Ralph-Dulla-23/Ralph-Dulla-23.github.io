@@ -1,62 +1,247 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { useNavigate } from 'react-router-dom';
-import { BsBook, BsController, BsClockHistory, BsJournalPlus, BsX, BsChevronRight } from 'react-icons/bs';
+import {
+  BsBook,
+  BsController,
+  BsClockHistory,
+  BsJournalPlus,
+  BsChevronRight,
+  BsPlayFill,
+  BsCalendarPlus,
+  BsArrowLeft,
+} from 'react-icons/bs';
 import { QUICK_ACTIONS } from './navigationConfig';
+import { DiarySheetModal } from '../ui/DiarySheetModal';
+import { LogPastSessionSheet } from './LogPastSessionSheet';
+import { useAuth } from '../../context/AuthContext';
+import { useTimer } from '../../context/TimerContext';
+import { watchPublicBooks, watchPublicGames } from '../../lib/db';
+import { getBookCoverUrl, getBookStableId } from '../library/bookSpinePalette';
 
 const icons = { BsBook, BsController, BsClockHistory, BsJournalPlus };
 
 export function QuickActionModal({ isOpen, onClose }) {
   const navigate = useNavigate();
-  const dialogRef = useRef(null);
-  const closeRef = useRef(null);
+  const { user } = useAuth();
+  const { startTimer } = useTimer();
+
+  const [books, setBooks] = useState([]);
+  const [games, setGames] = useState([]);
+  const [pickerMode, setPickerMode] = useState(null); // null | 'book' | 'game'
+  const [pastSessionType, setPastSessionType] = useState(null); // null | 'book' | 'game'
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  const nonceRef = useRef(0);
+
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (!isOpen && pickerMode !== null) {
+      setPickerMode(null);
+    }
+  }
 
   useEffect(() => {
-    if (!isOpen) return undefined;
-    const returnFocus = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    closeRef.current?.focus();
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
-      if (event.key !== 'Tab' || !dialogRef.current) return;
-      const elements = Array.from(dialogRef.current.querySelectorAll('button:not([disabled]),a[href],input:not([disabled])'));
-      if (elements.length === 0) return;
-      const first = elements[0];
-      const last = elements[elements.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener('keydown', onKeyDown);
+    if (!isOpen || !user?.uid) return undefined;
+    const unsubBooks = watchPublicBooks(user.uid, setBooks);
+    const unsubGames = watchPublicGames(user.uid, setGames);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      returnFocus?.focus?.();
+      unsubBooks();
+      unsubGames();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, user?.uid]);
 
-  if (!isOpen) return null;
+  const handleActionClick = (action) => {
+    if (action.id === 'log_reading') {
+      if (books.length > 0) {
+        setPickerMode('book');
+        return;
+      }
+      onClose();
+      navigate(action.target);
+      return;
+    }
+    if (action.id === 'log_playtime') {
+      if (games.length > 0) {
+        setPickerMode('game');
+        return;
+      }
+      onClose();
+      navigate(action.target);
+      return;
+    }
+    onClose();
+    if (action.target) {
+      // Include a unique nonce so triggering the same quick action while already on that page re-fires cleanly.
+      nonceRef.current += 1;
+      const sep = action.target.includes('?') ? '&' : '?';
+      navigate(`${action.target}${sep}t=${nonceRef.current}`);
+    }
+  };
+
+  const activeItems = pickerMode === 'game'
+    ? games
+        .slice()
+        .sort((a, b) => (a.status === 'playing' ? -1 : b.status === 'playing' ? 1 : 0))
+    : books
+        .slice()
+        .sort((a, b) => (a.status === 'reading' ? -1 : b.status === 'reading' ? 1 : 0));
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/55" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="quick-actions-title" aria-describedby="quick-actions-description" className="diary-sheet-enter w-full sm:max-w-[440px] rounded-t-[28px] sm:rounded-[24px] bg-[#faf8f5] dark:bg-[#161e2b] text-gray-900 dark:text-slate-100 border border-gray-200/70 dark:border-slate-700 shadow-2xl px-5 pt-4 max-h-[min(85dvh,700px)] overflow-y-auto" style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))' }}>
-        <div className="w-10 h-1 rounded-full bg-gray-300 dark:bg-slate-600 mx-auto mb-5 sm:hidden" aria-hidden="true" />
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div><h2 id="quick-actions-title" className="font-display font-bold text-xl">What would you like to log?</h2><p id="quick-actions-description" className="text-xs text-gray-500 dark:text-slate-400 mt-1">A quick way to capture a new chapter or adventure.</p></div>
-          <button ref={closeRef} type="button" onClick={onClose} className="diary-icon-button diary-press shrink-0" aria-label="Close quick actions"><BsX className="w-6 h-6" /></button>
-        </div>
-        <div className="grid gap-2">
-          {QUICK_ACTIONS.map((action) => {
-            const Icon = icons[action.iconName] || BsJournalPlus;
-            return <button type="button" key={action.id} onClick={() => { onClose(); if (action.target) navigate(action.target); }} className="diary-press min-h-[68px] w-full flex items-center gap-3 rounded-2xl bg-white dark:bg-slate-800 border border-gray-200/75 dark:border-slate-700 p-3 text-left hover:border-sky-300 dark:hover:border-sky-700">
-              <span className="w-11 h-11 shrink-0 rounded-[14px] grid place-items-center bg-[#eaf2f5] dark:bg-sky-950/50 text-[#3f7e98] dark:text-sky-300"><Icon className="w-5 h-5" aria-hidden="true" /></span>
-              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{action.title}</span><span className="block text-xs text-gray-500 dark:text-slate-400 mt-0.5">{action.description}</span></span>
-              <BsChevronRight className="text-gray-400 shrink-0" aria-hidden="true" />
-            </button>;
-          })}
-        </div>
-      </section>
-    </div>
+    <>
+      <DiarySheetModal
+        isOpen={isOpen}
+        onClose={onClose}
+        title={
+          pickerMode === 'book'
+            ? 'Log reading session'
+            : pickerMode === 'game'
+              ? 'Log gaming session'
+              : 'What would you like to log?'
+        }
+        subtitle={
+          pickerMode
+            ? 'Start a live focus timer or backfill a past session.'
+            : 'Capture a new chapter, session, or private note.'
+        }
+        maxWidth={440}
+        zIndex={320}
+      >
+        {pickerMode ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setPickerMode(null)}
+                className="diary-press min-h-[44px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+                style={{
+                  background: 'var(--t-sheet-item-bg)',
+                  color: 'var(--t-sheet-ink)',
+                  border: '1px solid var(--t-sheet-border)',
+                }}
+              >
+                <BsArrowLeft aria-hidden="true" /> Back
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosenType = pickerMode;
+                  onClose();
+                  setPastSessionType(chosenType);
+                }}
+                className="diary-press min-h-[44px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+                style={{ background: 'var(--t-sheet-accent)', color: 'var(--t-sheet-on-accent)' }}
+              >
+                <BsCalendarPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                Log past session
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-[52dvh] overflow-y-auto pr-0.5">
+              {activeItems.slice(0, 14).map((item) => {
+                const isBook = pickerMode === 'book';
+                const id = isBook ? getBookStableId(item) : String(item.id || item.rawgId || item.title);
+                const statusLabel = item.status || (isBook ? 'on shelf' : 'backlog');
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      if (isBook) {
+                        startTimer({
+                          mediaType: 'book',
+                          itemId: id,
+                          itemTitle: item.title,
+                          itemAuthor: item.author || '',
+                          itemCover: getBookCoverUrl(item, 'M'),
+                          fromPage: item.currentPage || 0,
+                          totalPages: item.pages || null,
+                        });
+                      } else {
+                        startTimer({
+                          mediaType: 'game',
+                          itemId: id,
+                          itemTitle: item.title,
+                          itemCover: item.cover || '',
+                          fromHours: item.hoursPlayed || 0,
+                        });
+                      }
+                    }}
+                    className="diary-press w-full min-h-[56px] p-3 rounded-2xl flex items-center justify-between gap-3 text-left"
+                    style={{
+                      background: 'var(--t-sheet-item-bg)',
+                      border: '1px solid var(--t-sheet-border)',
+                      color: 'var(--t-sheet-ink)',
+                    }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold truncate">{item.title}</p>
+                      <p className="text-xs truncate" style={{ color: 'var(--t-sheet-muted)' }}>
+                        {isBook ? item.author || statusLabel : item.platform || statusLabel}
+                      </p>
+                    </div>
+                    <span
+                      className="shrink-0 px-3 min-h-[34px] rounded-full text-xs font-bold inline-flex items-center gap-1"
+                      style={{ background: 'var(--t-sheet-accent)', color: 'var(--t-sheet-on-accent)' }}
+                    >
+                      <BsPlayFill aria-hidden="true" /> Start
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-2.5">
+            {QUICK_ACTIONS.map((action) => {
+              const Icon = icons[action.iconName] || BsJournalPlus;
+              return (
+                <button
+                  type="button"
+                  key={action.id}
+                  onClick={() => handleActionClick(action)}
+                  className="diary-press min-h-[64px] w-full flex items-center gap-3.5 rounded-2xl p-3 text-left"
+                  style={{
+                    background: 'var(--t-sheet-item-bg)',
+                    border: '1px solid var(--t-sheet-border)',
+                    color: 'var(--t-sheet-ink)',
+                  }}
+                >
+                  <span
+                    className="w-11 h-11 shrink-0 rounded-[14px] grid place-items-center"
+                    style={{
+                      background: 'var(--t-sheet-accent)',
+                      color: 'var(--t-sheet-on-accent)',
+                    }}
+                  >
+                    <Icon className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-bold">{action.title}</span>
+                    <span className="block text-xs mt-0.5" style={{ color: 'var(--t-sheet-muted)' }}>
+                      {action.description}
+                    </span>
+                  </span>
+                  <BsChevronRight className="shrink-0 opacity-60" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </DiarySheetModal>
+
+      <LogPastSessionSheet
+        isOpen={Boolean(pastSessionType)}
+        onClose={() => setPastSessionType(null)}
+        books={books}
+        games={games}
+        defaultMediaType={pastSessionType || 'book'}
+      />
+    </>
   );
 }
-QuickActionModal.propTypes = { isOpen: PropTypes.bool.isRequired, onClose: PropTypes.func.isRequired };
+
+QuickActionModal.propTypes = {
+  isOpen: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+};

@@ -1,6 +1,11 @@
 import { useMemo, useSyncExternalStore, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { getSessionFeed, emptySessionSnapshot } from './sessionFeed';
+import {
+    getDeletedIdsSet,
+    subscribeSessionMutations,
+    getSessionMutationVersion,
+} from '../lib/db';
 
 /**
  * A shared, real-time canonical session feed. Screens receive filtered views
@@ -13,16 +18,26 @@ export function useDiarySessions(filter = {}) {
     const subscribe = useCallback((listener) => feed ? feed.subscribe(listener) : () => {}, [feed]);
     const getSnapshot = useCallback(() => feed ? feed.snapshot() : emptySessionSnapshot, [feed]);
     const current = useSyncExternalStore(subscribe, getSnapshot, () => emptySessionSnapshot);
+    const mutationVersion = useSyncExternalStore(
+        subscribeSessionMutations,
+        getSessionMutationVersion,
+        () => 0,
+    );
     const mediaType = filter?.mediaType;
     const libraryItemId = filter?.libraryItemId;
     const sessions = useMemo(() => {
         if (!uid) return emptySessionSnapshot.sessions;
-        if (!mediaType && !libraryItemId) return current.sessions;
-        return current.sessions.filter((session) =>
-            (!mediaType || session.mediaType === mediaType) &&
-            (!libraryItemId || session.libraryItemId === libraryItemId || session.itemId === libraryItemId)
-        );
-    }, [uid, current.sessions, mediaType, libraryItemId]);
+        const deletedIds = mutationVersion >= 0 ? getDeletedIdsSet() : null;
+        return current.sessions.filter((session) => {
+            if (!session) return false;
+            if (deletedIds && session.id && deletedIds.has(String(session.id))) return false;
+            if (mediaType && session.mediaType !== mediaType) return false;
+            if (libraryItemId && session.libraryItemId !== libraryItemId && session.itemId !== libraryItemId) {
+                return false;
+            }
+            return true;
+        });
+    }, [uid, current.sessions, mediaType, libraryItemId, mutationVersion]);
     return {
         sessions,
         loading: Boolean(uid) && current.loading,

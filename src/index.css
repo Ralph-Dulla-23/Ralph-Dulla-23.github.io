@@ -153,7 +153,7 @@
 }
 /* Diary mobile performance: respect reduced motion and avoid unnecessary compositing. */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pulse, .animate-bounce, .animate-fade-in, .animate-scale-up { animation: none !important; }
+  .animate-pulse, .animate-bounce, .animate-fade-in, .animate-scale-up, .animate-spin { animation: none !important; }
   [class*="transition-"] { transition-duration: 0.01ms !important; }
   html { scroll-behavior: auto !important; }
 }
@@ -186,7 +186,7 @@
   transition: background-color .18s ease, transform .12s ease;
 }
 .diary-icon-button:hover { background: rgba(100,116,139,.16); }
-.diary-press { transition: transform .12s ease, background-color .18s ease, color .18s ease, box-shadow .22s ease; touch-action: manipulation; }
+.diary-press { transition: transform .12s ease, background-color .18s ease, color .18s ease; touch-action: manipulation; }
 .diary-press:active { transform: scale(.965); }
 .diary-menu-item {
   min-height: 44px;
@@ -264,6 +264,8 @@
 @media (prefers-reduced-motion: reduce) { .diary-sheet-enter { animation: none !important; } }
 /* Avoid small icon hit areas in collection management cards. */
 .diary-app button[title="Reading Timer"],
+.diary-app button[title="Customize Spine"],
+.diary-app button[title="Start Play Timer"],
 .diary-app button[title="Edit Book"],
 .diary-app button[title="Delete Book"],
 .diary-app button[title="Edit Game"],
@@ -362,7 +364,7 @@
 .dark .diary-select-trigger { background:#1f2937; color:#f1f5f9; border-color:#374151; }
 .diary-select-options { position:fixed; z-index:500; max-height:min(280px,60dvh); overflow:auto; padding:5px; border-radius:15px; border:1px solid #d6dce6; background:#fff; box-shadow:0 18px 45px rgba(0,0,0,.28); overscroll-behavior:contain; }
 .dark .diary-select-options { border-color:#334155; background:#1d293c; color:#fff; }
-.diary-select-option { width:100%; min-height:43px; padding:9px 12px; border-radius:9px; display:flex; align-items:center; gap:8px; text-align:left; font-size:14px; }
+.diary-select-option { width:100%; min-height:44px; padding:9px 12px; border-radius:9px; display:flex; align-items:center; gap:8px; text-align:left; font-size:14px; }
 .diary-select-option-active,.diary-select-option:hover { background:#e0f2fe; color:#075985; }
 .dark .diary-select-option-active,.dark .diary-select-option:hover { background:#26425c; color:#e0f2fe; }
 @media (min-width:640px) { .diary-editor-backdrop { align-items:center; padding:18px; } .diary-editor-panel { height:min(88dvh,850px); border-radius:23px; border:1px solid rgba(128,128,128,.2); } .diary-editor-header { padding-top:16px; } }

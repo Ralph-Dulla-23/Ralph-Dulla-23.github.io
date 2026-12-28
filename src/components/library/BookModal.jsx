@@ -1,10 +1,18 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import PropTypes from 'prop-types';
 import { Icons } from './Icons';
 import { Stars } from './BookCard';
 import { statusConfig } from '../../data/books';
-import { getBookSynopsis } from '../../data/bookDescriptions.js';
+import { getBookDescriptionAsync } from '../../data/bookDescriptionsLoader';
 import { lenisRef } from '../../lib/scrollController';
+import { acquireBodyScrollLock } from '../../lib/scrollLock';
+import { resolveBookRealCover } from './realCoversRegistry';
+import { normalizeOpenLibraryCoverUrl } from './bookSpinePalette';
+import { hasImageFailed, markImageFailed } from '../../lib/imageCache';
+
+const FOCUSABLE_SELECTOR =
+    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const OPEN_DURATION = 280;
 const CLOSE_DURATION = 220;
@@ -18,18 +26,42 @@ function reduceMotion() {
 const BookModal = ({ book, origin = null, onClose }) => {
     const backdropRef = useRef(null);
     const dialogRef = useRef(null);
+    const closeButtonRef = useRef(null);
+    const previouslyFocusedRef = useRef(null);
     const closingRef = useRef(false);
     const [imageError, setImageError] = useState(false);
+    const [lazySynopsis, setLazySynopsis] = useState({ key: '', text: '' });
+
+    const inlineSynopsis =
+        (typeof book?.description === 'string' && book.description.trim().length > 10 && book.description) ||
+        (typeof book?.summary === 'string' && book.summary.trim().length > 10 && book.summary) ||
+        '';
+    const bookLookupKey = book ? `${book.id || ''}|${book.title || ''}` : '';
+
+    // Lazily fetch book synopsis only when modal opens for a book without an inline description
+    useEffect(() => {
+        if (!book || inlineSynopsis || !book.title) return undefined;
+        let cancelled = false;
+        getBookDescriptionAsync(book.title)
+            .then((desc) => {
+                if (!cancelled && desc) {
+                    setLazySynopsis({ key: bookLookupKey, text: desc });
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [book, inlineSynopsis, bookLookupKey]);
 
     // Lock page scrolling and halt Lenis so nested scroll containers (e.g. synopsis) can scroll freely
     useEffect(() => {
         lenisRef.current?.stop();
-        const prevOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        const releaseScroll = acquireBodyScrollLock();
 
         return () => {
             lenisRef.current?.start();
-            document.body.style.overflow = prevOverflow;
+            releaseScroll();
         };
     }, []);
 
@@ -148,17 +180,68 @@ const BookModal = ({ book, origin = null, onClose }) => {
         return () => {};
     }, [origin]);
 
-    // Escape Key Listener
+    // Keyboard Escape + Tab focus trap & focus restoration on close
     useEffect(() => {
+        previouslyFocusedRef.current = document.activeElement;
+        const focusTarget = closeButtonRef.current || dialogRef.current;
+        if (focusTarget && typeof focusTarget.focus === 'function') {
+            focusTarget.focus({ preventScroll: true });
+        }
+
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
                 handleClose();
+                return;
+            }
+            if (e.key === 'Tab') {
+                const dialog = dialogRef.current;
+                if (!dialog) return;
+                const focusables = Array.from(dialog.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+                    (el) => el.getClientRects().length > 0
+                );
+                if (focusables.length === 0) {
+                    e.preventDefault();
+                    dialog.focus?.();
+                    return;
+                }
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                const active = document.activeElement;
+
+                if (e.shiftKey) {
+                    if (active === first || !dialog.contains(active)) {
+                        e.preventDefault();
+                        last.focus();
+                    }
+                } else if (active === last || !dialog.contains(active)) {
+                    e.preventDefault();
+                    first.focus();
+                }
             }
         };
+
         window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown);
+            const prev = previouslyFocusedRef.current;
+            if (prev && typeof prev.focus === 'function' && prev.isConnected !== false) {
+                prev.focus({ preventScroll: true });
+            }
+        };
     }, [handleClose]);
+
+    const curatedCover = book ? resolveBookRealCover(book) : '';
+    const rawCover = book
+        ? (curatedCover || book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : ''))
+        : '';
+    const coverSrc = curatedCover || normalizeOpenLibraryCoverUrl(rawCover);
+
+    const [prevCoverSrc, setPrevCoverSrc] = useState(coverSrc);
+    if (prevCoverSrc !== coverSrc) {
+        setPrevCoverSrc(coverSrc);
+        setImageError(false);
+    }
 
     if (!book) return null;
 
@@ -167,7 +250,7 @@ const BookModal = ({ book, origin = null, onClose }) => {
         color: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
         barColor: 'bg-blue-500'
     };
-    const coverSrc = book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : '');
+    const showCover = Boolean(coverSrc) && !imageError && !hasImageFailed(coverSrc);
     const genres = Array.isArray(book.genres) ? book.genres : [];
     const visibleGenres = genres.slice(0, 6);
     const extraGenres = genres.length - visibleGenres.length;
@@ -182,7 +265,7 @@ const BookModal = ({ book, origin = null, onClose }) => {
     const totalPages = book.pages || null;
     const readPages = book.currentPage || (book.status === 'completed' ? totalPages : 0);
 
-    const synopsis = getBookSynopsis(book);
+    const synopsis = inlineSynopsis || (lazySynopsis.key === bookLookupKey ? lazySynopsis.text : '');
 
     const handleBackdropClick = (e) => {
         if (e.target === backdropRef.current) {
@@ -190,11 +273,11 @@ const BookModal = ({ book, origin = null, onClose }) => {
         }
     };
 
-    return (
+    const modalMarkup = (
         <div
             ref={backdropRef}
             data-lenis-prevent
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm overflow-y-auto"
+            className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 bg-black/75 overflow-y-auto"
             onClick={handleBackdropClick}
             role="presentation"
         >
@@ -219,17 +302,27 @@ const BookModal = ({ book, origin = null, onClose }) => {
                 role="dialog"
                 aria-modal="true"
                 aria-label={book.title}
+                tabIndex={-1}
                 onClick={(e) => e.stopPropagation()}
-                className="relative bg-white dark:bg-gray-900 rounded-3xl max-w-3xl w-full shadow-2xl overflow-hidden border border-gray-100 dark:border-gray-800 z-50 my-auto flex flex-col md:flex-row max-h-[90vh] md:max-h-[85vh]"
+                className="relative bg-white dark:bg-gray-900 rounded-3xl max-w-3xl w-full shadow-2xl overflow-hidden border border-gray-100 dark:border-gray-800 z-50 my-auto flex flex-col md:flex-row max-h-[90vh] md:max-h-[85vh] focus:outline-none"
             >
                 {/* Left Side: Edge-to-Edge Book Cover (Matches User Wireframe) */}
                 <div className="w-full md:w-[260px] lg:w-[280px] shrink-0 relative bg-gray-100 dark:bg-gray-800 overflow-hidden flex items-center justify-center min-h-[240px] md:min-h-full">
-                    {coverSrc && !imageError ? (
+                    {showCover ? (
                         <img
                             src={coverSrc}
                             alt={book.title}
                             className="w-full h-full object-cover absolute inset-0"
-                            onError={() => setImageError(true)}
+                            onError={() => {
+                                markImageFailed(coverSrc);
+                                setImageError(true);
+                            }}
+                            onLoad={(e) => {
+                                if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                    markImageFailed(coverSrc);
+                                    setImageError(true);
+                                }
+                            }}
                         />
                     ) : (
                         <div className="w-full h-full min-h-[240px] flex items-center justify-center p-6 bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900">
@@ -239,7 +332,7 @@ const BookModal = ({ book, origin = null, onClose }) => {
                         </div>
                     )}
                     {/* Status Pill on Cover */}
-                    <span className={`absolute top-3.5 right-3.5 text-[11px] font-semibold px-3 py-1 rounded-full ${config.color} shadow-md backdrop-blur-md`}>
+                    <span className={`absolute top-3.5 right-3.5 text-[11px] font-semibold px-3 py-1 rounded-full ${config.color} shadow-md`}>
                         {config.label}
                     </span>
                     {/* Favorite Heart on Cover */}
@@ -257,6 +350,7 @@ const BookModal = ({ book, origin = null, onClose }) => {
                 >
                     {/* Close Button Top Right */}
                     <button
+                        ref={closeButtonRef}
                         type="button"
                         onClick={handleClose}
                         aria-label="Close dialog"
@@ -287,8 +381,8 @@ const BookModal = ({ book, origin = null, onClose }) => {
                         {/* Progress Bar */}
                         <div className="mt-2 h-1.5 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
                             <div
-                                className={`h-full rounded-full ${config.barColor} transition-all duration-700`}
-                                style={{ width: `${book.progress || 0}%` }}
+                                className={`h-full w-full origin-left rounded-full ${config.barColor} transition-transform duration-700 motion-reduce:transition-none`}
+                                style={{ transform: `scaleX(${Math.min(100, Math.max(0, Number(book.progress) || 0)) / 100})` }}
                             />
                         </div>
 
@@ -363,6 +457,8 @@ const BookModal = ({ book, origin = null, onClose }) => {
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalMarkup, document.body) : modalMarkup;
 };
 
 BookModal.propTypes = {

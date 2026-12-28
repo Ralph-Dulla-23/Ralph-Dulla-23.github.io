@@ -26,3 +26,9 @@ jobs:
         run: npm run lint
       - name: Regression suite
         run: npm test
+      - name: Production build
+        run: npm run build
+      - name: Release source gates
+        run: npm run release:gates
+      - name: Bundle budget gate
+        run: npm run verify:budget

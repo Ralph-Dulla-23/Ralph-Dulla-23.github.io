@@ -36,7 +36,30 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
 
     const [scrolled, setScrolled] = useState(false);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+    const [allowTrail, setAllowTrail] = useState(() => {
+        if (typeof window === 'undefined' || isNative) return false;
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const fine = window.matchMedia?.('(pointer: fine)').matches;
+        return Boolean(!reduced && fine);
+    });
     const screenSize = useScreenSize();
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || isNative || typeof window.matchMedia !== 'function') {
+            return undefined;
+        }
+        const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const pointerQuery = window.matchMedia('(pointer: fine)');
+        const handleChange = () => {
+            setAllowTrail(!reducedQuery.matches && pointerQuery.matches);
+        };
+        reducedQuery.addEventListener?.('change', handleChange);
+        pointerQuery.addEventListener?.('change', handleChange);
+        return () => {
+            reducedQuery.removeEventListener?.('change', handleChange);
+            pointerQuery.removeEventListener?.('change', handleChange);
+        };
+    }, [isNative]);
 
     useEffect(() => {
         const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -90,8 +113,8 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
 
     return (
         <div className={`min-h-screen transition-colors duration-300 ${darkMode ? 'dark bg-gray-950' : 'bg-background'}`}>
-            {/* Gooey Pixel Trail — background sides only, hidden on small screens and touch devices */}
-            {!screenSize.lessThan('md') && (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) && (
+            {/* Gooey Pixel Trail — background sides only, hidden on small screens, native apps, touch devices, and reduced motion */}
+            {!screenSize.lessThan('md') && allowTrail && (
                 <>
                     <GooeyFilter id="gooey-bg" strength={5} />
                     <div
@@ -108,8 +131,8 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
                 </>
             )}
             {/* Floating Navigation */}
-            <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${scrolled || mobileMenuOpen
-                ? 'bg-white/80 dark:bg-gray-950/80 backdrop-blur-md shadow-sm border-b border-border/50 dark:border-gray-800/50'
+            <nav className={`fixed top-0 left-0 right-0 z-50 transition-colors duration-300 ${scrolled || mobileMenuOpen
+                ? 'bg-white/95 dark:bg-gray-950/95 shadow-sm border-b border-border/50 dark:border-gray-800/50'
                 : 'bg-transparent'
                 }`}>
                 <div className="max-w-3xl mx-auto px-6 flex items-center justify-between h-14">
@@ -136,8 +159,9 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
                         </div>
 
                         <button
+                            type="button"
                             onClick={() => setDarkMode(!darkMode)}
-                            className="p-2 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-yellow-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all cursor-pointer"
+                            className="min-w-[44px] min-h-[44px] p-2.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-yellow-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors cursor-pointer flex items-center justify-center"
                             aria-label="Toggle Dark Mode"
                         >
                             {darkMode ? <BsMoonStars className="w-4 h-4" /> : <BsSun className="w-4 h-4" />}
@@ -147,7 +171,7 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
                         <button
                             type="button"
                             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                            className="sm:hidden p-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all cursor-pointer"
+                            className="sm:hidden min-w-[44px] min-h-[44px] p-2 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors cursor-pointer flex items-center justify-center"
                             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
                             aria-expanded={mobileMenuOpen}
                         >
@@ -158,7 +182,7 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
 
                 {/* Mobile Navigation Dropdown */}
                 {mobileMenuOpen && (
-                    <div className="sm:hidden border-t border-border/50 dark:border-gray-800/50 bg-white/95 dark:bg-gray-950/95 backdrop-blur-md px-6 py-4 shadow-lg transition-all">
+                    <div className="sm:hidden border-t border-border/50 dark:border-gray-800/50 bg-white/95 dark:bg-gray-950/95 px-6 py-4 shadow-lg">
                         <div className="flex flex-col space-y-3">
                             {navLinks.map(link => (
                                 <a
@@ -185,7 +209,7 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
                 )}
             </nav>
 
-            <main className="relative z-10 max-w-3xl mx-auto px-6 pt-20 pb-12 md:pt-20 md:pb-2 border-x border-dashed border-border dark:border-gray-800 min-h-screen bg-surface/50 dark:bg-gray-900/50 md:backdrop-blur-sm shadow-sm ring-1 ring-black/5 dark:ring-white/5">
+            <main className="relative z-10 max-w-3xl mx-auto px-6 pt-20 pb-12 md:pt-20 md:pb-2 border-x border-dashed border-border dark:border-gray-800 min-h-screen bg-surface/95 dark:bg-gray-900/95 shadow-sm ring-1 ring-black/5 dark:ring-white/5">
                 {children}
             </main>
 
@@ -194,7 +218,7 @@ const Layout = ({ children, darkMode, setDarkMode }) => {
                 <Link
                     to="/app/home"
                     aria-label="Open Diary App"
-                    className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary text-white dark:bg-gray-100 dark:text-gray-900 shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all text-xs font-semibold backdrop-blur-md cursor-pointer border border-white/20 dark:border-gray-800 group"
+                    className="fixed bottom-6 right-6 z-50 flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-full bg-primary text-white dark:bg-gray-100 dark:text-gray-900 shadow-xl hover:scale-105 active:scale-95 transition-transform duration-200 motion-reduce:transition-none text-xs font-semibold cursor-pointer border border-white/20 dark:border-gray-800 group"
                 >
                     <BsController className="w-4 h-4 text-purple-400 dark:text-purple-600 transition-transform group-hover:rotate-12" />
                     <span>Open Diary App</span>

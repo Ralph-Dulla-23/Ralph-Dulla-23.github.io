@@ -1,0 +1,1157 @@
+/* ==========================================================================
+   DIARY OVERHAUL THEME TOKEN SYSTEM & 60FPS GPU MOTION
+   Scoped exclusively to .diary-app and .diary-portal so the public portfolio
+   (/, /portfolio, /library, /stats) stays completely isolated and untouched.
+   ========================================================================== */
+
+:root,
+[data-diary-theme="night"] {
+  --t-bg: #1F1512;
+  --t-texture: repeating-linear-gradient(0deg, transparent 0 31px, rgba(0, 0, 0, 0.18) 31px 32px);
+  --t-texture-size: auto;
+  --t-surface: #30211B;
+  --t-surface-elevated: #3B2922;
+  --t-ink: #F6EBDA;
+  --t-muted: #C6B09A;
+  --t-line: 1px solid rgba(246, 235, 218, 0.14);
+  --t-line-color: rgba(246, 235, 218, 0.14);
+  --t-accent: #E8A84C;
+  --t-on-accent: #2A1609;
+  --t-head: "Literata", Georgia, serif;
+  --t-body: "Figtree", "DM Sans", system-ui, sans-serif;
+  --t-label: "Caveat", cursive;
+  --t-shelf: linear-gradient(180deg, #D2A773 0%, #8F6039 100%);
+  --t-shelf-border: 0px solid transparent;
+  --t-shelf-shadow: 0 9px 14px rgba(0, 0, 0, 0.34);
+  --t-radius: 20px;
+  --t-nav: #3A2820;
+  --t-nav-ink: #D9C6B0;
+  --t-nav-on: #E8A84C;
+  --t-nav-on-ink: #2A1609;
+  --t-paper: #F2E7D2;
+  --t-paper-ink: #2E2420;
+  --t-paper-muted: #66564A;
+  --t-paper-accent: #9A4A1E;
+  --t-paper-on-accent: #FFF8EC;
+  --t-paper-input-bg: rgba(46, 36, 32, 0.06);
+  --t-sheet-bg: #241914;
+  --t-sheet-ink: #F6EBDA;
+  --t-sheet-muted: #C6B09A;
+  --t-sheet-accent: #E8A84C;
+  --t-sheet-on-accent: #2A1609;
+  --t-sheet-item-bg: #32231C;
+  --t-sheet-input-bg: #1B120E;
+  --t-sheet-border: rgba(246, 235, 218, 0.16);
+  --t-sheet-danger: #FCA5A5;
+  --t-sheet-danger-solid: #DC2626;
+  --t-shell-bottom-clearance: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+  --t-shell-bottom-clearance-timer: calc(13rem + env(safe-area-inset-bottom, 0px));
+  --t-danger: #F87171;
+  --t-danger-paper: #B42318;
+  --t-on-danger: #FFF8EC;
+  --t-danger-bg: rgba(180, 35, 24, 0.16);
+  --t-danger-border: rgba(248, 113, 113, 0.38);
+  --t-favorite: #F472B6;
+  --t-star: #FBBF24;
+  --t-badge-bg: rgba(18, 12, 9, 0.84);
+  --t-badge-ink: #F6EBDA;
+  --t-chip-bg: rgba(127, 110, 95, 0.14);
+  --t-chart-reading: #E8A84C;
+  --t-chart-gaming: #7FD1C1;
+  --t-chart-pages: #C9B6F2;
+  --t-timer-game-beacon: #34D399;
+  --t-timer-paused-beacon: #F59E0B;
+  --t-timer-bg: #140D0A;
+  --t-timer-ink: #F6EBDA;
+  --t-lamp: rgba(232, 168, 76, 0.42);
+  --t-timer-btn: #E8A84C;
+  --t-on-timer-btn: #2A1609;
+  --t-ff-core: #FFF3C4;
+  --t-ff-glow: rgba(232, 168, 76, 0.58);
+  --t-ff-alt: rgba(212, 232, 118, 0.48);
+  --t-ff-max-opacity: 0.85;
+  --t-mote: rgba(244, 210, 146, 0.72);
+  --t-tile-1: #30211B;
+  --t-tile-2: #30211B;
+  --t-tile-3: #30211B;
+  --t-tile-4: #30211B;
+  --t-note-1: #F4D58D;
+  --t-note-2: #B9CDD6;
+  --t-note-3: #E9B4A0;
+  --t-note-4: #C5D3A8;
+  --t-note-5: #E8C7D8;
+  --t-note-ink: #2E2420;
+  --t-scrim: rgba(10, 6, 4, 0.78);
+  --t-ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-ease-spring: cubic-bezier(0.22, 1.15, 0.36, 1);
+  --t-cal-streak-bg: rgba(154, 74, 30, 0.16);
+  --t-cal-streak-line: rgba(154, 74, 30, 0.34);
+  --t-pulse-ribbon-bg: rgba(232, 168, 76, 0.20);
+  --t-pulse-ribbon-line: rgba(232, 168, 76, 0.42);
+  --t-cal-stamp-border: rgba(46, 36, 32, 0.28);
+  --t-cal-stamp-shadow: 1px 2px 0 rgba(46, 36, 32, 0.20);
+  --t-seal-bg: radial-gradient(circle at 35% 30%, #e7b865 0%, #c17c3a 58%, #8f4722 100%);
+  --t-seal-ink: #FFF6E3;
+  --t-seal-ring: rgba(255, 234, 188, 0.45);
+  --t-delta-up: #7FD1C1;
+}
+
+[data-diary-theme="paper"] {
+  --t-bg: #F6EEDF;
+  --t-texture: radial-gradient(rgba(46, 36, 32, 0.13) 1px, transparent 1px);
+  --t-texture-size: 18px 18px;
+  --t-surface: #FFFAF0;
+  --t-surface-elevated: #FFFDF7;
+  --t-ink: #2E2420;
+  --t-muted: #695A4E;
+  --t-line: 1.5px solid #2E2420;
+  --t-line-color: #2E2420;
+  --t-accent: #A4481F;
+  --t-on-accent: #FFF8EC;
+  --t-head: "Literata", Georgia, serif;
+  --t-body: "Figtree", "DM Sans", system-ui, sans-serif;
+  --t-label: "Caveat", cursive;
+  --t-shelf: #C8A27A;
+  --t-shelf-border: 1.5px solid #2E2420;
+  --t-shelf-shadow: 0 7px 12px rgba(46, 36, 32, 0.18);
+  --t-radius: 14px;
+  --t-nav: #FFFAF0;
+  --t-nav-ink: #695A4E;
+  --t-nav-on: #A4481F;
+  --t-nav-on-ink: #FFF8EC;
+  --t-paper: #FFFAF0;
+  --t-paper-ink: #2E2420;
+  --t-paper-muted: #695A4E;
+  --t-paper-accent: #A4481F;
+  --t-paper-on-accent: #FFF8EC;
+  --t-paper-input-bg: rgba(46, 36, 32, 0.05);
+  --t-sheet-bg: #FFFAF0;
+  --t-sheet-ink: #2E2420;
+  --t-sheet-muted: #695A4E;
+  --t-sheet-accent: #A4481F;
+  --t-sheet-on-accent: #FFF8EC;
+  --t-sheet-item-bg: #F3EAD9;
+  --t-sheet-input-bg: #F5EDE0;
+  --t-sheet-border: #2E2420;
+  --t-sheet-danger: #B42318;
+  --t-sheet-danger-solid: #B42318;
+  --t-danger: #B42318;
+  --t-danger-paper: #B42318;
+  --t-on-danger: #FFF8EC;
+  --t-danger-bg: rgba(180, 35, 24, 0.1);
+  --t-danger-border: rgba(180, 35, 24, 0.34);
+  --t-favorite: #C2255C;
+  --t-star: #C27803;
+  --t-badge-bg: rgba(46, 36, 32, 0.88);
+  --t-badge-ink: #FFF8EC;
+  --t-chip-bg: rgba(46, 36, 32, 0.08);
+  --t-chart-reading: #A4481F;
+  --t-chart-gaming: #3F6B5B;
+  --t-chart-pages: #5B4B8A;
+  --t-timer-game-beacon: #1F7A5C;
+  --t-timer-paused-beacon: #B45309;
+  --t-timer-bg: #F3E6CF;
+  --t-timer-ink: #2E2420;
+  --t-lamp: rgba(255, 190, 80, 0.52);
+  --t-timer-btn: #A4481F;
+  --t-on-timer-btn: #FFF8EC;
+  --t-ff-core: #B86B2B;
+  --t-ff-glow: rgba(212, 145, 58, 0.36);
+  --t-ff-alt: rgba(164, 72, 31, 0.28);
+  --t-ff-max-opacity: 0.54;
+  --t-mote: rgba(180, 122, 62, 0.42);
+  --t-tile-1: #FFFAF0;
+  --t-tile-2: #FFFAF0;
+  --t-tile-3: #FFFAF0;
+  --t-tile-4: #FFFAF0;
+  --t-note-1: #F6DF9F;
+  --t-note-2: #C6DAE3;
+  --t-note-3: #F0C3B1;
+  --t-note-4: #D2DFB8;
+  --t-note-5: #EED2E0;
+  --t-note-ink: #2E2420;
+  --t-scrim: rgba(34, 24, 18, 0.64);
+  --t-cal-streak-bg: rgba(164, 72, 31, 0.13);
+  --t-cal-streak-line: rgba(164, 72, 31, 0.35);
+  --t-pulse-ribbon-bg: rgba(164, 72, 31, 0.14);
+  --t-pulse-ribbon-line: rgba(164, 72, 31, 0.36);
+  --t-cal-stamp-border: #2E2420;
+  --t-cal-stamp-shadow: 0 0 0 2px #FFFAF0, 1px 2px 0 rgba(46, 36, 32, 0.22);
+  --t-seal-bg: radial-gradient(circle at 35% 30%, #C85A2B 0%, #A4481F 70%, #7C3313 100%);
+  --t-seal-ink: #FFF8EC;
+  --t-seal-ring: #FFFAF0;
+  --t-delta-up: #3F6B5B;
+}
+
+[data-diary-theme="pop"] {
+  --t-bg: #FFE58A;
+  --t-texture: none;
+  --t-texture-size: auto;
+  --t-surface: #FFFFFF;
+  --t-surface-elevated: #FFFFFF;
+  --t-ink: #1C1326;
+  --t-muted: #3A2E47;
+  --t-line: 1.5px solid rgba(28, 19, 38, 0.08);
+  --t-line-color: rgba(28, 19, 38, 0.12);
+  --t-accent: #B81D5B;
+  --t-on-accent: #FFFFFF;
+  --t-head: "Bricolage Grotesque", "Figtree", system-ui, sans-serif;
+  --t-body: "Figtree", "DM Sans", system-ui, sans-serif;
+  --t-label: "Bricolage Grotesque", system-ui, sans-serif;
+  --t-shelf: #1C1326;
+  --t-shelf-border: 0px solid transparent;
+  --t-shelf-shadow: 0 8px 16px rgba(28, 19, 38, 0.22);
+  --t-radius: 26px;
+  --t-nav: #1C1326;
+  --t-nav-ink: #E9E0F2;
+  --t-nav-on: #FF9EBB;
+  --t-nav-on-ink: #1C1326;
+  --t-paper: #FFFFFF;
+  --t-paper-ink: #1C1326;
+  --t-paper-muted: #4E4259;
+  --t-paper-accent: #B81D5B;
+  --t-paper-on-accent: #FFFFFF;
+  --t-paper-input-bg: rgba(28, 19, 38, 0.05);
+  --t-sheet-bg: #FFFFFF;
+  --t-sheet-ink: #1C1326;
+  --t-sheet-muted: #4E4259;
+  --t-sheet-accent: #B81D5B;
+  --t-sheet-on-accent: #FFFFFF;
+  --t-sheet-item-bg: #F3EEF9;
+  --t-sheet-input-bg: #F3EEF9;
+  --t-sheet-border: rgba(28, 19, 38, 0.14);
+  --t-sheet-danger: #A61B1B;
+  --t-sheet-danger-solid: #A61B1B;
+  --t-danger: #A61B1B;
+  --t-danger-paper: #A61B1B;
+  --t-on-danger: #FFFFFF;
+  --t-danger-bg: rgba(166, 27, 27, 0.12);
+  --t-danger-border: rgba(166, 27, 27, 0.34);
+  --t-favorite: #B81D5B;
+  --t-star: #B45309;
+  --t-badge-bg: rgba(28, 19, 38, 0.88);
+  --t-badge-ink: #FFF6DC;
+  --t-chip-bg: rgba(28, 19, 38, 0.08);
+  --t-chart-reading: #B81D5B;
+  --t-chart-gaming: #1A7F72;
+  --t-chart-pages: #5E35B1;
+  --t-timer-game-beacon: #0F766E;
+  --t-timer-paused-beacon: #B45309;
+  --t-timer-bg: #2A1B3D;
+  --t-timer-ink: #FFF6DC;
+  --t-lamp: rgba(255, 158, 187, 0.44);
+  --t-timer-btn: #FF9EBB;
+  --t-on-timer-btn: #1C1326;
+  --t-ff-core: #FFF6DC;
+  --t-ff-glow: rgba(255, 158, 187, 0.6);
+  --t-ff-alt: rgba(127, 209, 193, 0.54);
+  --t-ff-max-opacity: 0.86;
+  --t-mote: rgba(255, 198, 218, 0.72);
+  --t-tile-1: #FF9EBB;
+  --t-tile-2: #7FD1C1;
+  --t-tile-3: #C9B6F2;
+  --t-tile-4: #FFFFFF;
+  --t-note-1: #FFF2A6;
+  --t-note-2: #B6E3F4;
+  --t-note-3: #FFC0D3;
+  --t-note-4: #CBE896;
+  --t-note-5: #DFC8FF;
+  --t-note-ink: #1C1326;
+  --t-scrim: rgba(22, 14, 32, 0.68);
+  --t-cal-streak-bg: rgba(255, 158, 187, 0.52);
+  --t-cal-streak-line: rgba(184, 29, 91, 0.28);
+  --t-pulse-ribbon-bg: rgba(255, 158, 187, 0.52);
+  --t-pulse-ribbon-line: rgba(184, 29, 91, 0.30);
+  --t-cal-stamp-border: #1C1326;
+  --t-cal-stamp-shadow: 0 0 0 2px #FFFFFF, 2px 2px 0 #1C1326;
+  --t-seal-bg: #B81D5B;
+  --t-seal-ink: #FFE58A;
+  --t-seal-ring: #1C1326;
+  --t-delta-up: #1A7F72;
+}
+
+/* Base diary canvas */
+.diary-app,
+.diary-app.dark {
+  background-color: var(--t-bg);
+  background-image: var(--t-texture);
+  background-size: var(--t-texture-size);
+  color: var(--t-ink);
+  font-family: var(--t-body);
+  --diary-accent: var(--t-accent);
+  --diary-ink: var(--t-ink);
+  --diary-paper: var(--t-bg);
+}
+
+.diary-portal {
+  font-family: var(--t-body);
+  color: var(--t-paper-ink);
+}
+
+.diary-font-head {
+  font-family: var(--t-head);
+}
+
+.diary-font-label {
+  font-family: var(--t-label);
+}
+
+.diary-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified tactile card & shelf primitives */
+.diary-surface {
+  background: var(--t-surface);
+  color: var(--t-ink);
+  border: var(--t-line);
+  border-radius: var(--t-radius);
+}
+
+.diary-paper-card {
+  background: var(--t-paper);
+  color: var(--t-paper-ink);
+  border: var(--t-line);
+  border-radius: var(--t-radius);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
+}
+
+.diary-shelf-plank {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--t-shelf);
+  border: var(--t-shelf-border);
+  box-shadow: var(--t-shelf-shadow);
+}
+
+/* Floating 5-tab pill navigation */
+.diary-pill-nav {
+  background: var(--t-nav);
+  color: var(--t-nav-ink);
+  border-radius: 34px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+  border: var(--t-line);
+}
+
+.diary-pill-indicator {
+  background: var(--t-nav-on);
+  border-radius: 28px;
+  transition: transform 380ms var(--t-ease-spring);
+  will-change: transform;
+}
+
+/* Portalled DiarySheetModal (mobile bottom sheet, desktop centered dialog) */
+.diary-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  isolation: isolate;
+  opacity: 1;
+  background: transparent;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overscroll-behavior: contain;
+}
+
+.diary-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--t-scrim);
+  animation: diary-fade-in 150ms ease-out both;
+}
+
+.diary-sheet-surface {
+  --t-paper: var(--t-sheet-bg);
+  --t-paper-ink: var(--t-sheet-ink);
+  --t-paper-muted: var(--t-sheet-muted);
+  --t-paper-accent: var(--t-sheet-accent);
+  --t-paper-on-accent: var(--t-sheet-on-accent);
+  --t-paper-input-bg: var(--t-sheet-input-bg);
+  --t-danger-paper: var(--t-sheet-danger);
+  --t-chip-bg: var(--t-sheet-item-bg);
+  position: relative;
+  z-index: 1;
+  opacity: 1;
+  width: 100%;
+  max-width: 540px;
+  max-height: min(90dvh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 28px 28px 0 0;
+  background-color: var(--t-sheet-bg);
+  background: var(--t-sheet-bg);
+  color: var(--t-sheet-ink);
+  border-top: 1.5px solid var(--t-sheet-border);
+  box-shadow: 0 -14px 42px rgba(0, 0, 0, 0.48);
+  animation: diary-sheet-up 260ms var(--t-ease-expo) both;
+  will-change: transform;
+}
+
+@media (min-width: 640px) {
+  .diary-sheet-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+  .diary-sheet-surface {
+    border-radius: 26px;
+    border: 1.5px solid var(--t-sheet-border);
+    max-height: min(86dvh, 800px);
+    animation: diary-dialog-in 220ms var(--t-ease-expo) both;
+  }
+}
+
+/* Align DiaryEditorModal, ConfirmDiscardDialog, inputs & DiarySelect onto active diary theme tokens */
+.diary-editor-backdrop,
+.diary-portal.diary-editor-backdrop {
+  z-index: 300;
+  background: var(--t-scrim);
+}
+.diary-editor-panel,
+.dark .diary-editor-panel,
+.diary-portal .diary-editor-panel {
+  background: var(--t-paper);
+  color: var(--t-paper-ink);
+  font-family: var(--t-body);
+  border-color: var(--t-line-color);
+}
+.diary-editor-header,
+.diary-portal .diary-editor-header {
+  border-bottom: 1px solid var(--t-line-color);
+}
+.diary-editor-footer,
+.dark .diary-editor-footer,
+.diary-portal .diary-editor-footer {
+  background: var(--t-paper);
+  border-top: 1px solid var(--t-line-color);
+}
+.diary-editor-close,
+.diary-portal .diary-editor-close {
+  background: rgba(127, 110, 95, 0.14);
+  color: var(--t-paper-ink);
+}
+.diary-editor-close:focus-visible,
+.diary-portal .diary-select-trigger:focus-visible,
+.diary-app .diary-select-trigger:focus-visible {
+  outline: 2px solid var(--t-paper-accent);
+  outline-offset: 2px;
+}
+.diary-discard-overlay,
+.diary-portal.diary-discard-overlay {
+  z-index: 460;
+  background: var(--t-scrim);
+}
+.diary-discard-card,
+.dark .diary-discard-card,
+.diary-portal .diary-discard-card {
+  background: var(--t-paper);
+  color: var(--t-paper-ink);
+  border: var(--t-line);
+  font-family: var(--t-body);
+}
+
+/* Unified themed inputs inside paper sheets & editors (prevents dark:bg-gray-800 contrast collisions) */
+.diary-paper-input {
+  width: 100%;
+  background: var(--t-paper-input-bg);
+  color: var(--t-paper-ink);
+  border: 1px solid var(--t-line-color);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.diary-paper-input::placeholder {
+  color: var(--t-paper-muted);
+  opacity: 0.8;
+}
+.diary-paper-input:focus {
+  outline: 2px solid var(--t-paper-accent);
+  outline-offset: 1px;
+}
+
+/* Writing-first editorial note canvas inside Diary sheets */
+.diary-note-canvas {
+  background: var(--t-paper-input-bg);
+  border: 1px solid var(--t-line-color);
+  border-radius: 18px;
+  transition: border-color 180ms ease-out, box-shadow 180ms ease-out;
+}
+.diary-note-canvas:focus-within {
+  border-color: var(--t-paper-accent);
+  box-shadow: 0 0 0 1px var(--t-paper-accent);
+}
+
+/* Calm, warm-tinted thin scrollbars for overflowing Diary sheets & editors */
+.diary-sheet-scroll,
+.diary-editor-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(127, 110, 95, 0.34) transparent;
+}
+.diary-sheet-scroll::-webkit-scrollbar,
+.diary-editor-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.diary-sheet-scroll::-webkit-scrollbar-track,
+.diary-editor-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.diary-sheet-scroll::-webkit-scrollbar-thumb,
+.diary-editor-scroll::-webkit-scrollbar-thumb {
+  background: rgba(127, 110, 95, 0.34);
+  border-radius: 999px;
+}
+.diary-sheet-scroll::-webkit-scrollbar-thumb:hover,
+.diary-editor-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(127, 110, 95, 0.54);
+}
+
+/* Unified themed DiarySelect: page surfaces use --t-surface/--t-ink; paper modals/cards use --t-paper-ink */
+.diary-app .diary-select-trigger,
+.dark .diary-app .diary-select-trigger {
+  background: var(--t-surface);
+  color: var(--t-ink);
+  border: var(--t-line);
+}
+.diary-portal .diary-select-trigger,
+.dark .diary-portal .diary-select-trigger,
+.diary-app .diary-paper-card .diary-select-trigger,
+.dark .diary-app .diary-paper-card .diary-select-trigger {
+  background: var(--t-paper-input-bg);
+  color: var(--t-paper-ink);
+  border: 1px solid var(--t-line-color);
+}
+.diary-portal.diary-select-options,
+.dark .diary-portal.diary-select-options {
+  --t-paper-accent: var(--t-sheet-accent);
+  z-index: 450;
+  background-color: var(--t-sheet-bg);
+  background: var(--t-sheet-bg);
+  color: var(--t-sheet-ink);
+  border: 1.5px solid var(--t-sheet-border);
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.36);
+}
+.diary-portal .diary-select-option {
+  color: var(--t-sheet-ink);
+}
+.diary-portal .diary-select-option-active,
+.diary-portal .diary-select-option:hover,
+.dark .diary-portal .diary-select-option-active,
+.dark .diary-portal .diary-select-option:hover {
+  background: var(--t-sheet-item-bg);
+  color: var(--t-sheet-accent);
+  font-weight: 700;
+}
+
+/* Migrate legacy .diary-feature-card inside .diary-app onto theme surface tokens */
+.diary-app .diary-feature-card,
+.diary-app.dark .diary-feature-card {
+  background: var(--t-surface);
+  color: var(--t-ink);
+  border: var(--t-line);
+  border-radius: var(--t-radius);
+}
+
+/* GPU-composited "Alive" Keyframes */
+@keyframes diary-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes diary-in-r {
+  from { opacity: 0; transform: translate3d(32px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes diary-in-l {
+  from { opacity: 0; transform: translate3d(-32px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes diary-in-zoom {
+  from { opacity: 0; transform: translate3d(0, 42px, 0) scale(0.93); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes diary-spine-drop {
+  from { opacity: 0; transform: translate3d(0, -24px, 0) rotate(-4deg); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg); }
+}
+
+@keyframes diary-sheet-up {
+  from { transform: translate3d(0, 32px, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes diary-dialog-in {
+  from { transform: translate3d(0, 12px, 0) scale(0.98); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes diary-cover-open {
+  from { transform: perspective(600px) rotateY(-68deg); }
+  to { transform: perspective(600px) rotateY(0deg); }
+}
+
+@keyframes diary-sway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
+@keyframes diary-vine-sway {
+  0%, 100% { transform: rotate(-2.2deg); }
+  50% { transform: rotate(2.2deg); }
+}
+
+@keyframes diary-lamp-glow {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+@keyframes diary-lights-twinkle {
+  0%, 100% { opacity: 0.86; }
+  50% { opacity: 1; }
+}
+
+@keyframes diary-page-turn {
+  0%, 72% { transform: perspective(500px) rotateY(0deg); }
+  100% { transform: perspective(500px) rotateY(-178deg); }
+}
+
+@keyframes diary-mote {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  25% { opacity: 0.72; }
+  100% { transform: translate3d(16px, -110px, 0); opacity: 0; }
+}
+
+@keyframes diary-bar-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+@keyframes diary-note-pop {
+  from { opacity: 0; transform: scale(0.9) rotate(-2deg); }
+  to { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+.diary-anim-in-r { animation: diary-in-r 320ms var(--t-ease-expo) both; }
+.diary-anim-in-l { animation: diary-in-l 320ms var(--t-ease-expo) both; }
+.diary-anim-in-zoom { animation: diary-in-zoom 380ms var(--t-ease-expo) both; }
+.diary-spine-enter { animation: diary-spine-drop 480ms var(--t-ease-spring) backwards; }
+.diary-cover-open { transform-origin: left center; animation: diary-cover-open 540ms var(--t-ease-expo) both; }
+.diary-decor-sway { transform-origin: 33px 70px; animation: diary-sway 5s ease-in-out infinite; }
+.diary-vine-sway { transform-origin: top center; animation: diary-vine-sway 6.4s ease-in-out infinite; }
+.diary-vine-sway-alt { transform-origin: top center; animation: diary-vine-sway 7.8s ease-in-out -2.4s infinite; }
+.diary-decor-glow { animation: diary-lamp-glow 3.8s ease-in-out infinite; }
+.diary-lights-twinkle { animation: diary-lights-twinkle 4.6s ease-in-out infinite; }
+.diary-bar-grow { transform-origin: bottom; animation: diary-bar-grow 420ms var(--t-ease-expo) backwards; }
+.diary-note-enter { animation: diary-note-pop 380ms var(--t-ease-spring) backwards; }
+
+/* Tactile book hover/press micro-interaction */
+.diary-book-tactile {
+  transition: transform 220ms var(--t-ease-expo);
+  touch-action: manipulation;
+}
+@media (hover: hover) and (pointer: fine) {
+  .diary-book-tactile:hover {
+    transform: translate3d(0, -10px, 0) rotate(-1.5deg);
+  }
+}
+.diary-book-tactile:active {
+  transform: translate3d(0, -3px, 0) scale(0.97);
+}
+
+/* Rolling odometer digit strip for Reading Timer */
+.diary-odometer-strip {
+  transition: transform 420ms var(--t-ease-spring);
+  will-change: transform;
+}
+
+/* ==========================================================================
+   WHIMSICAL MICRO-INTERACTIONS (60fps GPU transform/opacity only)
+   ========================================================================== */
+
+/* 1. Reading Timer Fireflies, Pullable Lamp & Tray Lantern Beacon */
+@keyframes diary-ff-drift-a {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(18px, -22px, 0); }
+  55% { transform: translate3d(-12px, -38px, 0); }
+  80% { transform: translate3d(14px, -14px, 0); }
+}
+
+@keyframes diary-ff-drift-b {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  30% { transform: translate3d(-20px, -16px, 0); }
+  62% { transform: translate3d(14px, -34px, 0); }
+  85% { transform: translate3d(-10px, -10px, 0); }
+}
+
+@keyframes diary-ff-drift-c {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  28% { transform: translate3d(12px, 16px, 0); }
+  58% { transform: translate3d(-16px, -20px, 0); }
+  82% { transform: translate3d(8px, -28px, 0); }
+}
+
+@keyframes diary-ff-pulse {
+  0%, 100% { opacity: 0.16; transform: scale3d(0.72, 0.72, 1); }
+  45% { opacity: var(--t-ff-max-opacity, 0.85); transform: scale3d(1.18, 1.18, 1); }
+  70% { opacity: 0.34; transform: scale3d(0.88, 0.88, 1); }
+}
+
+@keyframes diary-ff-rise {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale3d(0.5, 0.5, 1); }
+  20% { opacity: var(--t-ff-max-opacity, 0.9); transform: translate3d(var(--ff-dx-mid, 8px), -36px, 0) scale3d(1.15, 1.15, 1); }
+  100% { opacity: 0; transform: translate3d(var(--ff-dx-end, -10px), -145px, 0) scale3d(0.75, 0.75, 1); }
+}
+
+@keyframes diary-lamp-pull {
+  0% { transform: translate3d(-50%, 0, 0) rotate(0deg); }
+  16% { transform: translate3d(-50%, 6px, 0) rotate(-1.6deg); }
+  40% { transform: translate3d(-50%, -1px, 0) rotate(2.4deg); }
+  68% { transform: translate3d(-50%, 0, 0) rotate(-1.1deg); }
+  86% { transform: translate3d(-50%, 0, 0) rotate(0.45deg); }
+  100% { transform: translate3d(-50%, 0, 0) rotate(0deg); }
+}
+
+@keyframes diary-goal-bloom {
+  0% { transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1); opacity: 0.82; }
+  40% { transform: translate3d(-50%, -50%, 0) scale3d(1.16, 1.16, 1); opacity: 1; }
+  100% { transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1); opacity: 0.85; }
+}
+
+@keyframes diary-tray-beacon-ring {
+  0%, 100% { opacity: 0.52; transform: scale3d(1, 1, 1); }
+  55% { opacity: 0; transform: scale3d(2.25, 2.25, 1); }
+}
+
+.diary-ff-field {
+  transition: transform 650ms var(--t-ease-expo), opacity 600ms ease-out;
+  will-change: transform, opacity;
+}
+.diary-ff-field.is-paused {
+  transform: translate3d(0, 14px, 0);
+  opacity: 0.28;
+}
+.diary-ff-field.is-dark {
+  opacity: 0;
+}
+
+.diary-ff-path {
+  will-change: transform;
+}
+.diary-ff-path-a { animation: diary-ff-drift-a var(--ff-dur, 15s) ease-in-out var(--ff-delay, 0s) infinite; }
+.diary-ff-path-b { animation: diary-ff-drift-b var(--ff-dur, 17s) ease-in-out var(--ff-delay, 0s) infinite; }
+.diary-ff-path-c { animation: diary-ff-drift-c var(--ff-dur, 13s) ease-in-out var(--ff-delay, 0s) infinite; }
+
+.diary-ff-core {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  animation: diary-ff-pulse var(--ff-pulse, 4.7s) ease-in-out var(--ff-pulse-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.diary-ff-rise {
+  animation: diary-ff-rise var(--ff-rise-dur, 1.8s) var(--t-ease-expo) var(--ff-rise-delay, 0s) forwards;
+  will-change: transform, opacity;
+}
+
+.diary-lamp-pulling {
+  transform-origin: top center;
+  animation: diary-lamp-pull 640ms var(--t-ease-expo) both;
+}
+
+.diary-goal-blooming {
+  animation: diary-goal-bloom 1200ms var(--t-ease-expo) both;
+}
+
+.diary-tray-beacon {
+  position: relative;
+}
+.diary-tray-beacon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+.diary-tray-beacon-running::after {
+  animation: diary-tray-beacon-ring 3.6s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+/* 2. Living Bookshelf Props (Cat, Candle, Shelf Lamp, Fairy Lights, Wire Vine, Cabinet Motes) */
+@keyframes diary-cat-breathe {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.028); }
+}
+
+@keyframes diary-cat-pet {
+  0% { transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+  14% { transform: scale3d(1.05, 0.93, 1) translate3d(0, 1px, 0); }
+  30% { transform: scale3d(0.98, 1.03, 1) translate3d(-0.7px, 0, 0); }
+  44% { transform: scale3d(1.01, 0.99, 1) translate3d(0.7px, 0, 0); }
+  58% { transform: scale3d(1, 1.01, 1) translate3d(-0.6px, 0, 0); }
+  74% { transform: scale3d(1.01, 0.99, 1) translate3d(0.5px, 0, 0); }
+  100% { transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+}
+
+@keyframes diary-cat-zzz {
+  0%, 42% { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.75); }
+  58% { opacity: 0.72; transform: translate3d(5px, -8px, 0) scale(1); }
+  88%, 100% { opacity: 0; transform: translate3d(11px, -22px, 0) scale(1.1); }
+}
+
+@keyframes diary-cat-heart {
+  0% { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.55); }
+  25% { opacity: 0.95; transform: translate3d(var(--heart-dx, 6px), -14px, 0) scale(1.08); }
+  100% { opacity: 0; transform: translate3d(var(--heart-dx-end, 12px), -34px, 0) scale(0.82); }
+}
+
+@keyframes diary-candle-flicker {
+  0%, 100% { transform: scale3d(1, 1, 1) skewX(0deg); opacity: 0.88; }
+  33% { transform: scale3d(0.94, 1.07, 1) skewX(-2deg); opacity: 1; }
+  66% { transform: scale3d(1.04, 0.96, 1) skewX(2deg); opacity: 0.82; }
+}
+
+@keyframes diary-candle-smoke {
+  0% { opacity: 0; transform: translate3d(0, 2px, 0) scale(0.7); }
+  22% { opacity: 0.65; transform: translate3d(-3px, -10px, 0) scale(0.95); }
+  65% { opacity: 0.34; transform: translate3d(5px, -24px, 0) scale(1.15); }
+  100% { opacity: 0; transform: translate3d(-2px, -38px, 0) scale(1.3); }
+}
+
+@keyframes diary-candle-relight {
+  0% { opacity: 0; transform: translate3d(-50%, 0, 0) scale(0.6); }
+  38% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1.22); }
+  100% { opacity: 0.85; transform: translate3d(-50%, 0, 0) scale(1); }
+}
+
+@keyframes diary-shelf-lamp-tug {
+  0% { transform: translate3d(0, 0, 0); }
+  30% { transform: translate3d(0, 3px, 0) scaleY(0.97); }
+  65% { transform: translate3d(0, -1px, 0) scaleY(1.02); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes diary-bulb-twinkle {
+  0%, 100% { opacity: 0.42; transform: scale3d(0.9, 0.9, 1); }
+  50% { opacity: 0.92; transform: scale3d(1.12, 1.12, 1); }
+}
+
+@keyframes diary-bulb-wave {
+  0% { opacity: 0.45; transform: scale3d(0.92, 0.92, 1); }
+  40% { opacity: 1; transform: scale3d(1.42, 1.42, 1); }
+  100% { opacity: 0.55; transform: scale3d(1, 1, 1); }
+}
+
+@keyframes diary-wire-breath {
+  0%, 100% { transform: rotate(-0.55deg) translate3d(0, 0, 0); }
+  50% { transform: rotate(0.55deg) translate3d(0, 1.5px, 0); }
+}
+
+@keyframes diary-vine-brush {
+  0% { transform: rotate(0deg); }
+  22% { transform: rotate(5deg); }
+  50% { transform: rotate(-3.4deg); }
+  76% { transform: rotate(1.4deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.diary-cat-breathe {
+  transform-origin: 50% 92%;
+  animation: diary-cat-breathe 4.8s ease-in-out infinite;
+}
+.diary-cat-pet {
+  transform-origin: 50% 92%;
+  animation: diary-cat-pet 1.25s var(--t-ease-expo) both;
+}
+.diary-cat-zzz {
+  animation: diary-cat-zzz 6.6s ease-in-out infinite;
+}
+.diary-cat-heart {
+  animation: diary-cat-heart 1.05s var(--t-ease-expo) var(--heart-delay, 0s) forwards;
+}
+.diary-candle-flame {
+  transform-origin: 50% 85%;
+  animation: diary-candle-flicker 2.6s ease-in-out infinite;
+}
+.diary-candle-smoke {
+  animation: diary-candle-smoke 1.75s ease-out forwards;
+}
+.diary-candle-relight {
+  animation: diary-candle-relight 520ms var(--t-ease-expo) both;
+}
+.diary-shelf-lamp-tug {
+  transform-origin: 50% 100%;
+  animation: diary-shelf-lamp-tug 340ms var(--t-ease-spring) both;
+}
+.diary-bulb-halo {
+  animation: diary-bulb-twinkle var(--bulb-dur, 4.2s) ease-in-out var(--bulb-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+.diary-bulb-wave {
+  animation: diary-bulb-wave 560ms var(--t-ease-expo) var(--wave-delay, 0s) both;
+}
+.diary-wire-sway {
+  transform-origin: top center;
+  animation: diary-wire-breath 8.5s ease-in-out infinite;
+}
+.diary-vine-brush {
+  transform-origin: top center;
+  animation: diary-vine-brush 780ms var(--t-ease-expo) both;
+}
+.diary-cabinet-mote {
+  animation: diary-mote var(--mote-dur, 12s) linear var(--mote-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+/* 3. Tactile Book Pull, Candlelight Jacket Sheen & Finished-Book Wax Seal */
+.diary-book-tactile.diary-book-pulled {
+  transform: translate3d(0, -16px, 0) scale(1.04) rotate(-2.4deg);
+  z-index: 25;
+}
+.diary-book-tactile.diary-book-neighbor-left {
+  transform: translate3d(1px, 0, 0) rotate(1.8deg);
+}
+.diary-book-tactile.diary-book-neighbor-right {
+  transform: translate3d(-1px, 0, 0) rotate(-1.8deg);
+}
+
+@keyframes diary-sheen-sweep {
+  0% { opacity: 0; transform: translate3d(-135%, 0, 0) skewX(-18deg); }
+  22% { opacity: 0.9; }
+  80% { opacity: 0.7; }
+  100% { opacity: 0; transform: translate3d(145%, 0, 0) skewX(-18deg); }
+}
+
+.diary-cover-sheen-sweep {
+  animation: diary-sheen-sweep 760ms var(--t-ease-expo) 90ms both;
+  will-change: transform, opacity;
+}
+
+.diary-cover-hinge {
+  transform-origin: left center;
+  transition: transform 220ms var(--t-ease-expo);
+}
+.diary-cover-hinge:active {
+  transform: perspective(600px) rotateY(-14deg) scale(0.985);
+}
+
+@keyframes diary-wax-seal-stamp {
+  0% { opacity: 0; transform: scale(1.85) rotate(-18deg); }
+  58% { opacity: 1; transform: scale(0.92) rotate(4deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+.diary-wax-seal-stamp {
+  animation: diary-wax-seal-stamp 440ms var(--t-ease-spring) both;
+  will-change: transform, opacity;
+}
+
+.diary-finished-mote {
+  animation: diary-mote 1.35s ease-out var(--mote-delay, 0s) 1 forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes diary-progress-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(var(--progress-ratio, 0)); }
+}
+
+.diary-progress-reveal {
+  transform-origin: left center;
+  animation: diary-progress-grow 440ms var(--t-ease-expo) 120ms both;
+}
+
+/* 4. Tactile Calendar Cover Stamps, Continuous Streak Bands & Chronicle Spine Bars */
+.diary-app .diary-cal-grid,
+.diary-portal .diary-cal-grid {
+  contain: layout paint;
+}
+
+.diary-app .diary-cal-stamp,
+.diary-portal .diary-cal-stamp {
+  position: relative;
+  border: 1px solid var(--t-cal-stamp-border);
+  box-shadow: var(--t-cal-stamp-shadow);
+  border-radius: 2px 3px 3px 2px;
+  transition: transform 180ms var(--t-ease-expo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .diary-app .diary-cal-stamp:hover,
+  .diary-portal .diary-cal-stamp:hover {
+    transform: translate3d(0, -2px, 0) scale(1.03);
+  }
+}
+
+[data-diary-theme="paper"] .diary-app .diary-cal-stamp,
+[data-diary-theme="paper"] .diary-portal .diary-cal-stamp,
+.diary-app[data-diary-theme="paper"] .diary-cal-stamp {
+  border-radius: 3px;
+}
+
+[data-diary-theme="paper"] .diary-app .diary-cal-stamp-tilt-neg,
+[data-diary-theme="paper"] .diary-portal .diary-cal-stamp-tilt-neg,
+.diary-app[data-diary-theme="paper"] .diary-cal-stamp-tilt-neg {
+  transform: rotate(-1deg);
+}
+
+[data-diary-theme="paper"] .diary-app .diary-cal-stamp-tilt-pos,
+[data-diary-theme="paper"] .diary-portal .diary-cal-stamp-tilt-pos,
+.diary-app[data-diary-theme="paper"] .diary-cal-stamp-tilt-pos {
+  transform: rotate(1deg);
+}
+
+[data-diary-theme="pop"] .diary-app .diary-cal-stamp,
+[data-diary-theme="pop"] .diary-portal .diary-cal-stamp,
+.diary-app[data-diary-theme="pop"] .diary-cal-stamp {
+  border-width: 1.5px;
+  border-radius: 6px;
+}
+
+.diary-app .diary-cal-stamp-spine,
+.diary-portal .diary-cal-stamp-spine {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 8%, rgba(255, 255, 255, 0.16) 8% 12%, transparent 18%);
+}
+
+.diary-app .diary-cal-streak-band,
+.diary-portal .diary-cal-streak-band {
+  position: absolute;
+  top: 5px;
+  height: 15px;
+  background: var(--t-cal-streak-bg);
+  border-top: 1px solid var(--t-cal-streak-line);
+  border-bottom: 1px solid var(--t-cal-streak-line);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.diary-app .diary-cal-streak-band-single,
+.diary-portal .diary-cal-streak-band-single {
+  left: 3px;
+  right: 3px;
+  border-radius: 999px;
+  border-left: 1px solid var(--t-cal-streak-line);
+  border-right: 1px solid var(--t-cal-streak-line);
+}
+
+.diary-app .diary-cal-streak-band-start,
+.diary-portal .diary-cal-streak-band-start {
+  left: 3px;
+  right: -2px;
+  border-radius: 999px 0 0 999px;
+  border-left: 1px solid var(--t-cal-streak-line);
+}
+
+.diary-app .diary-cal-streak-band-mid,
+.diary-portal .diary-cal-streak-band-mid {
+  left: -2px;
+  right: -2px;
+  border-radius: 0;
+}
+
+.diary-app .diary-cal-streak-band-end,
+.diary-portal .diary-cal-streak-band-end {
+  left: -2px;
+  right: 3px;
+  border-radius: 0 999px 999px 0;
+  border-right: 1px solid var(--t-cal-streak-line);
+}
+
+.diary-app .diary-wax-seal-mini,
+.diary-portal .diary-wax-seal-mini {
+  background: var(--t-seal-bg);
+  color: var(--t-seal-ink);
+  box-shadow: 0 0 0 1px var(--t-seal-ring), 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.diary-app .diary-spine-bar,
+.diary-portal .diary-spine-bar {
+  position: relative;
+  border-radius: 3px 5px 5px 3px;
+  border: 1px solid var(--t-cal-stamp-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.14);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.22) 0 4px,
+    rgba(0, 0, 0, 0.16) 4px 6px,
+    transparent 6px calc(100% - 8px),
+    rgba(0, 0, 0, 0.14) calc(100% - 8px) calc(100% - 6px),
+    rgba(255, 255, 255, 0.2) calc(100% - 6px) 100%
+  );
+  transition: transform 180ms var(--t-ease-expo);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diary-anim-in-r,
+  .diary-anim-in-l,
+  .diary-anim-in-zoom,
+  .diary-spine-enter,
+  .diary-cover-open,
+  .diary-decor-sway,
+  .diary-vine-sway,
+  .diary-vine-sway-alt,
+  .diary-decor-glow,
+  .diary-lights-twinkle,
+  .diary-bar-grow,
+  .diary-note-enter,
+  .diary-sheet-backdrop,
+  .diary-sheet-scrim,
+  .diary-sheet-surface,
+  .diary-ff-path,
+  .diary-ff-core,
+  .diary-ff-rise,
+  .diary-lamp-pulling,
+  .diary-goal-blooming,
+  .diary-tray-beacon-running::after,
+  .diary-cat-breathe,
+  .diary-cat-pet,
+  .diary-cat-zzz,
+  .diary-cat-heart,
+  .diary-candle-flame,
+  .diary-candle-smoke,
+  .diary-candle-relight,
+  .diary-shelf-lamp-tug,
+  .diary-bulb-halo,
+  .diary-bulb-wave,
+  .diary-wire-sway,
+  .diary-vine-brush,
+  .diary-cabinet-mote,
+  .diary-cover-sheen-sweep,
+  .diary-wax-seal-stamp,
+  .diary-finished-mote,
+  .diary-progress-reveal {
+    animation: none !important;
+  }
+  .diary-ff-path,
+  .diary-cabinet-mote {
+    display: none !important;
+  }
+  .diary-pill-indicator,
+  .diary-book-tactile,
+  .diary-odometer-strip,
+  .diary-ff-field,
+  .diary-cover-hinge,
+  .diary-cal-stamp,
+  .diary-spine-bar {
+    transition: none !important;
+  }
+  [data-diary-theme="paper"] .diary-app .diary-cal-stamp-tilt-neg,
+  [data-diary-theme="paper"] .diary-portal .diary-cal-stamp-tilt-neg,
+  .diary-app[data-diary-theme="paper"] .diary-cal-stamp-tilt-neg,
+  [data-diary-theme="paper"] .diary-app .diary-cal-stamp-tilt-pos,
+  [data-diary-theme="paper"] .diary-portal .diary-cal-stamp-tilt-pos,
+  .diary-app[data-diary-theme="paper"] .diary-cal-stamp-tilt-pos {
+    transform: rotate(0deg) !important;
+  }
+}

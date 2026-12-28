@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo, lazy, Suspense } from 'react';
 import PropTypes from 'prop-types';
 import { useScrollAnimation } from '../hooks/useScrollAnimation';
 import { statusConfig } from '../data/books';
@@ -8,7 +8,12 @@ import { Link } from 'react-router-dom';
 import { lenisRef } from '../lib/scrollController';
 import { BsBook, BsController, BsSteam, BsClock, BsBoxArrowUpRight } from 'react-icons/bs';
 import { loadSteamStats, getUnifiedGames } from '../lib/steam';
-import BookModal from './library/BookModal';
+import { resolveBookRealCover } from './library/realCoversRegistry';
+import { normalizeOpenLibraryCoverUrl } from './library/bookSpinePalette';
+import { hasImageFailed, markImageFailed } from '../lib/imageCache';
+import { recordClientError } from '../lib/errorTelemetry';
+
+const BookModal = lazy(() => import('./library/BookModal'));
 
 const LibraryBookCard = ({ book, onClick }) => {
     const [imageError, setImageError] = useState(false);
@@ -17,7 +22,9 @@ const LibraryBookCard = ({ book, onClick }) => {
         color: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
         barColor: 'bg-blue-500'
     };
-    const coverSrc = book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : '');
+    const curatedCover = resolveBookRealCover(book);
+    const rawCover = curatedCover || book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : '');
+    const coverSrc = curatedCover || normalizeOpenLibraryCoverUrl(rawCover);
 
     // Resolve primary genre
     const genres = Array.isArray(book.genres) && book.genres.length > 0
@@ -53,6 +60,8 @@ const LibraryBookCard = ({ book, onClick }) => {
         }
     };
 
+    const showCover = Boolean(coverSrc) && !imageError && !hasImageFailed(coverSrc);
+
     return (
         <div
             onClick={handleClick}
@@ -60,16 +69,22 @@ const LibraryBookCard = ({ book, onClick }) => {
             tabIndex={0}
             role="button"
             aria-label={`View details for ${book.title} by ${book.author}`}
-            className="flex-shrink-0 w-[180px] snap-start cursor-pointer group/card transition-transform duration-200 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-xl"
+            className="flex-shrink-0 w-[180px] snap-start cursor-pointer group/card transition-transform duration-200 motion-reduce:transition-none hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-xl"
         >
-            <div className="relative w-[180px] h-[260px] rounded-lg overflow-hidden shadow-sm hover:shadow-md transition-shadow mb-3 bg-gray-100 dark:bg-gray-800">
-                {coverSrc && !imageError ? (
+            <div className="relative w-[180px] h-[260px] rounded-lg overflow-hidden shadow-sm mb-3 bg-gray-100 dark:bg-gray-800">
+                {showCover ? (
                     <img
                         src={coverSrc}
                         alt={book.title}
-                        className="w-full h-full object-cover group-hover/card:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-cover group-hover/card:scale-105 transition-transform duration-300 motion-reduce:transition-none"
                         loading="lazy"
-                        onError={() => setImageError(true)}
+                        onError={() => { markImageFailed(coverSrc); setImageError(true); }}
+                        onLoad={(e) => {
+                            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                markImageFailed(coverSrc);
+                                setImageError(true);
+                            }
+                        }}
                     />
                 ) : (
                     <div className="w-full h-full flex items-center justify-center">
@@ -92,8 +107,8 @@ const LibraryBookCard = ({ book, onClick }) => {
 
             <div className="mt-2 h-[3px] bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                 <div
-                    className={`h-full rounded-full transition-all ${config.barColor}`}
-                    style={{ width: `${book.progress || 0}%` }}
+                    className={`h-full w-full origin-left rounded-full transition-transform duration-300 motion-reduce:transition-none ${config.barColor}`}
+                    style={{ transform: `scaleX(${Math.min(100, Math.max(0, Number(book.progress) || 0)) / 100})` }}
                 />
             </div>
             <div className="flex items-center justify-between text-[10px] text-secondary dark:text-gray-500 mt-1">
@@ -126,17 +141,24 @@ const LibraryGameCard = ({ game }) => {
     }
 
     const isRecent = Boolean(game.isRecent);
+    const showCover = Boolean(coverSrc) && !imageError && !hasImageFailed(coverSrc);
 
     return (
-        <div className="flex-shrink-0 w-[180px] snap-start cursor-pointer group/card transition-transform duration-200 hover:-translate-y-1">
-            <div className="relative w-[180px] h-[260px] rounded-lg overflow-hidden shadow-sm hover:shadow-md transition-shadow mb-3 bg-gray-100 dark:bg-gray-800 flex flex-col justify-end">
-                {coverSrc && !imageError ? (
+        <div className="flex-shrink-0 w-[180px] snap-start cursor-pointer group/card transition-transform duration-200 motion-reduce:transition-none hover:-translate-y-1">
+            <div className="relative w-[180px] h-[260px] rounded-lg overflow-hidden shadow-sm mb-3 bg-gray-100 dark:bg-gray-800 flex flex-col justify-end">
+                {showCover ? (
                     <img
                         src={coverSrc}
                         alt={game.title}
                         className="absolute inset-0 w-full h-full object-cover"
                         loading="lazy"
-                        onError={() => setImageError(true)}
+                        onError={() => { markImageFailed(coverSrc); setImageError(true); }}
+                        onLoad={(e) => {
+                            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                markImageFailed(coverSrc);
+                                setImageError(true);
+                            }
+                        }}
                     />
                 ) : (
                     <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900">
@@ -150,13 +172,13 @@ const LibraryGameCard = ({ game }) => {
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
 
                 {/* Platform Badge */}
-                <span className="absolute top-2 right-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/75 text-white backdrop-blur-md border border-white/20 inline-flex items-center gap-1 shadow-sm">
+                <span className="absolute top-2 right-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/80 text-white border border-white/20 inline-flex items-center gap-1 shadow-sm">
                     <BsSteam className="w-2.5 h-2.5 text-blue-400" /> Steam
                 </span>
 
                 {/* Active / Recently played pill */}
                 {isRecent && (
-                    <span className="absolute top-2 left-2 text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/90 text-white backdrop-blur-md inline-flex items-center gap-1 shadow-sm">
+                    <span className="absolute top-2 left-2 text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-600/95 text-white inline-flex items-center gap-1 shadow-sm">
                         <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                         Active
                     </span>
@@ -172,8 +194,8 @@ const LibraryGameCard = ({ game }) => {
 
             <div className="mt-2 h-[3px] bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                 <div
-                    className="h-full rounded-full transition-all bg-emerald-500"
-                    style={{ width: `${Math.min(100, Math.round(((game.hoursPlayed || 0) / 80) * 100))}%` }}
+                    className="h-full w-full origin-left rounded-full transition-transform duration-300 motion-reduce:transition-none bg-emerald-500"
+                    style={{ transform: `scaleX(${Math.min(100, Math.max(0, Math.round(((game.hoursPlayed || 0) / 80) * 100))) / 100})` }}
                 />
             </div>
 
@@ -232,12 +254,18 @@ const Library = () => {
     }, []);
 
     useEffect(() => {
-        const unsubscribe = observePublicShelf(OWNER_UID, (items) => {
-            const publicBooks = items.filter((item) => item.mediaType === 'book' || !item.mediaType);
-            const publicGames = items.filter((item) => item.mediaType === 'game');
-            setBooks(publicBooks);
-            setRawGames(publicGames);
-        });
+        const unsubscribe = observePublicShelf(
+            OWNER_UID,
+            (items) => {
+                const publicBooks = items.filter((item) => item.mediaType === 'book' || !item.mediaType);
+                const publicGames = items.filter((item) => item.mediaType === 'game');
+                setBooks(publicBooks);
+                setRawGames(publicGames);
+            },
+            (error) => {
+                recordClientError('library.observePublicShelf', error);
+            }
+        );
         return () => unsubscribe();
     }, []);
 
@@ -297,7 +325,7 @@ const Library = () => {
                         <button
                             type="button"
                             onClick={() => setActiveTab('books')}
-                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition-colors cursor-pointer ${
                                 activeTab === 'books'
                                     ? 'bg-white dark:bg-gray-900 text-primary dark:text-gray-100 shadow-sm font-semibold'
                                     : 'text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-200'
@@ -309,7 +337,7 @@ const Library = () => {
                         <button
                             type="button"
                             onClick={() => setActiveTab('games')}
-                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition-colors cursor-pointer ${
                                 activeTab === 'games'
                                     ? 'bg-white dark:bg-gray-900 text-primary dark:text-gray-100 shadow-sm font-semibold'
                                     : 'text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-200'
@@ -346,8 +374,9 @@ const Library = () => {
 
             <div className="relative group">
                 <button
+                    type="button"
                     onClick={() => scroll('left')}
-                    className="absolute left-0 top-[120px] -translate-x-1/2 z-10 w-9 h-9 rounded-full bg-white dark:bg-gray-800 border border-border dark:border-gray-700 shadow-md flex items-center justify-center text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 hover:border-gray-400 dark:hover:border-gray-500 transition-all cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary"
+                    className="absolute left-0 top-[120px] -translate-x-1/2 z-10 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white dark:bg-gray-800 border border-border dark:border-gray-700 shadow-md flex items-center justify-center text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 hover:border-gray-400 dark:hover:border-gray-500 transition-opacity motion-reduce:transition-none cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary"
                     aria-label="Scroll left"
                 >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -356,8 +385,9 @@ const Library = () => {
                 </button>
 
                 <button
+                    type="button"
                     onClick={() => scroll('right')}
-                    className="absolute right-0 top-[120px] translate-x-1/2 z-10 w-9 h-9 rounded-full bg-white dark:bg-gray-800 border border-border dark:border-gray-700 shadow-md flex items-center justify-center text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 hover:border-gray-400 dark:hover:border-gray-500 transition-all cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary"
+                    className="absolute right-0 top-[120px] translate-x-1/2 z-10 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white dark:bg-gray-800 border border-border dark:border-gray-700 shadow-md flex items-center justify-center text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 hover:border-gray-400 dark:hover:border-gray-500 transition-opacity motion-reduce:transition-none cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-primary"
                     aria-label="Scroll right"
                 >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -384,7 +414,11 @@ const Library = () => {
                 [class*="overflow-x-auto"]::-webkit-scrollbar { display: none; }
             `}</style>
 
-            {selectedBook && <BookModal key={selectedBook.id || selectedBook.title} book={selectedBook} origin={modalOrigin} onClose={handleCloseBook} />}
+            {selectedBook && (
+                <Suspense fallback={null}>
+                    <BookModal key={selectedBook.id || selectedBook.title} book={selectedBook} origin={modalOrigin} onClose={handleCloseBook} />
+                </Suspense>
+            )}
         </section>
     );
 };

@@ -32,7 +32,7 @@ export function useCircularReveal(origin, onMinimize) {
     const circle = document.createElement('div');
     Object.assign(circle.style, {
       position: 'fixed', left: `${x}px`, top: `${y}px`, width: `${DIAMETER}px`, height: `${DIAMETER}px`,
-      zIndex: '59', pointerEvents: 'none', borderRadius: '50%',
+      zIndex: '119', pointerEvents: 'none', borderRadius: '50%',
       backgroundColor: window.getComputedStyle(node).backgroundColor,
       transformOrigin: 'center', transform: 'translate3d(-50%, -50%, 0) scale(0.001)',
       willChange: 'transform',

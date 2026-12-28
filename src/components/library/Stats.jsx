@@ -1,27 +1,51 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Icons } from './Icons';
+import PropTypes from 'prop-types';
+
+const prefersReducedMotion = () =>
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
 const useCounter = (target, duration = 1200) => {
-    const [val, setVal] = useState(0);
+    const [val, setVal] = useState(() => (prefersReducedMotion() ? target : 0));
     const ref = useRef(null);
+
     useEffect(() => {
-        const obs = new IntersectionObserver(([e]) => {
-            if (e.isIntersecting) {
-                let start = 0;
-                const step = target / (duration / 16);
-                const tick = () => {
-                    start += step;
-                    if (start >= target) { setVal(target); return; }
-                    setVal(Math.floor(start));
-                    requestAnimationFrame(tick);
-                };
-                tick();
-                obs.disconnect();
+        let rafId = 0;
+        let cancelled = false;
+
+        const obs = new IntersectionObserver(([entry]) => {
+            if (!entry.isIntersecting || cancelled) return;
+            obs.disconnect();
+
+            if (prefersReducedMotion() || duration <= 0 || target === 0) {
+                setVal(target);
+                return;
             }
+
+            const startTime = performance.now();
+            const tick = (now) => {
+                if (cancelled) return;
+                const progress = Math.min(1, (now - startTime) / duration);
+                const eased = 1 - Math.pow(1 - progress, 3);
+                setVal(Math.round(target * eased));
+                if (progress < 1) {
+                    rafId = requestAnimationFrame(tick);
+                } else {
+                    setVal(target);
+                }
+            };
+
+            rafId = requestAnimationFrame(tick);
         }, { threshold: 0.3 });
+
         if (ref.current) obs.observe(ref.current);
-        return () => obs.disconnect();
+        return () => {
+            cancelled = true;
+            if (rafId) cancelAnimationFrame(rafId);
+            obs.disconnect();
+        };
     }, [target, duration]);
+
     return [val, ref];
 };
 
@@ -29,7 +53,7 @@ export const StatCard = ({ icon, label, value, suffix = '' }) => {
     const [count, ref] = useCounter(typeof value === 'number' ? value : 0);
     const display = typeof value === 'number' ? count + suffix : value;
     return (
-        <div ref={ref} className="bg-white dark:bg-gray-900 rounded-2xl p-5 shadow-sm border border-gray-100 dark:border-gray-800 hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 text-center">
+        <div ref={ref} className="bg-white dark:bg-gray-900 rounded-2xl p-5 shadow-sm border border-gray-100 dark:border-gray-800 hover:-translate-y-0.5 transition-transform duration-300 motion-reduce:transition-none text-center">
             <div className="flex justify-center mb-1 text-secondary dark:text-gray-400">{icon}</div>
             <p className="text-2xl font-display font-bold text-primary dark:text-gray-100">{display}</p>
             <p className="text-xs text-secondary dark:text-gray-400 mt-1">{label}</p>
@@ -37,27 +61,50 @@ export const StatCard = ({ icon, label, value, suffix = '' }) => {
     );
 };
 
+StatCard.propTypes = {
+    icon: PropTypes.node,
+    label: PropTypes.string.isRequired,
+    value: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired,
+    suffix: PropTypes.string,
+};
+
 export const ProgressRing = ({ pctComplete, completedCount, totalCount }) => {
-    const [animated, setAnimated] = useState(false);
+    const reduced = prefersReducedMotion();
+    const [animated, setAnimated] = useState(() => reduced);
     const ref = useRef(null);
-    const r = 70, circ = 2 * Math.PI * r;
+    const r = 70;
+    const circ = 2 * Math.PI * r;
     const offset = circ - (pctComplete / 100) * circ;
 
     useEffect(() => {
-        const obs = new IntersectionObserver(([e]) => {
-            if (e.isIntersecting) { setAnimated(true); obs.disconnect(); }
+        if (prefersReducedMotion()) return undefined;
+        const obs = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) {
+                setAnimated(true);
+                obs.disconnect();
+            }
         }, { threshold: 0.3 });
         if (ref.current) obs.observe(ref.current);
         return () => obs.disconnect();
     }, []);
 
+    const isShown = reduced || animated;
+
     return (
         <div ref={ref} className="flex flex-col items-center justify-center">
             <svg width="180" height="180" className="transform -rotate-90">
                 <circle cx="90" cy="90" r={r} stroke="currentColor" className="text-gray-200 dark:text-gray-700" strokeWidth="12" fill="none" />
-                <circle cx="90" cy="90" r={r} stroke="url(#ringGrad)" strokeWidth="12" fill="none" strokeLinecap="round"
-                    strokeDasharray={circ} strokeDashoffset={animated ? offset : circ}
-                    style={{ transition: 'stroke-dashoffset 1.5s ease-out' }}
+                <circle
+                    cx="90"
+                    cy="90"
+                    r={r}
+                    stroke="url(#ringGrad)"
+                    strokeWidth="12"
+                    fill="none"
+                    strokeLinecap="round"
+                    strokeDasharray={circ}
+                    strokeDashoffset={isShown ? offset : circ}
+                    style={{ transition: reduced ? 'none' : 'stroke-dashoffset 1.5s ease-out' }}
                 />
                 <defs>
                     <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -72,4 +119,10 @@ export const ProgressRing = ({ pctComplete, completedCount, totalCount }) => {
             </div>
         </div>
     );
+};
+
+ProgressRing.propTypes = {
+    pctComplete: PropTypes.number.isRequired,
+    completedCount: PropTypes.number.isRequired,
+    totalCount: PropTypes.number.isRequired,
 };

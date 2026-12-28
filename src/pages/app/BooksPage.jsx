@@ -1,1001 +1,1935 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import DiaryEditorModal from '../../components/ui/DiaryEditorModal';
 import DiarySelect from '../../components/ui/DiarySelect';
 import ConfirmDiscardDialog from '../../components/ui/ConfirmDiscardDialog';
-import BookmoryImportPreview from '../../components/diary/BookmoryImportPreview';
 import { useEditorDraftGuard } from '../../hooks/useEditorDraftGuard';
 import { Link, useSearchParams } from 'react-router-dom';
-import BottomTabs from '../../components/navigation/BottomTabs';
+import { DiaryShell, useDiaryToast } from '../../components/diary/DiaryShell';
 import LibrarySegmentedSwitch from '../../components/library/LibrarySegmentedSwitch';
+import { TactileShelf } from '../../components/library/TactileShelf';
+import { DiaryBookCover } from '../../components/ui/DiaryBookCover';
+import { DiaryConfirmSheet } from '../../components/ui/DiarySheetModal';
+import { useDiaryTheme } from '../../context/DiaryThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { getCurrentLocalDateKey } from '../../domain/dates';
+import { getBookCoverUrl, getBookStableId } from '../../components/library/bookSpinePalette';
+import { buildSeriesShelfRows, sortBooksBySeries } from '../../data/bookSeries';
+import { compressImageFileToDataUrl } from '../../lib/imageTools';
+import { recordClientError } from '../../lib/errorTelemetry';
+
+const BookmoryImportPreview = lazy(() => import('../../components/diary/BookmoryImportPreview'));
+const BookQuickPeekSheet = lazy(() => import('../../components/library/BookQuickPeekSheet'));
+const SpineStudioSheet = lazy(() => import('../../components/library/SpineStudioSheet'));
+const ShelfDecorStudioSheet = lazy(() => import('../../components/library/ShelfDecorStudioSheet'));
+const ShelfPhotoSlicerSheet = lazy(() => import('../../components/library/ShelfPhotoSlicerSheet'));
 import {
-    saveBook,
-    deleteBook,
-    watchPublicBooks,
-    getBookPrivateNotes,
-    getDiaryRepository,
-    saveJournalEntry,
+  saveBook,
+  deleteBook,
+  watchPublicBooks,
+  getBookPrivateNotes,
+  getDiaryRepository,
+  saveJournalEntry,
+  getCachedPrivateBooks,
 } from '../../lib/db';
-import { searchBooks } from '../../lib/openlibrary';
+import { searchBooks, searchCoverCandidates } from '../../lib/openlibrary';
 import {
-    parseBookmoryMarkdown,
-    parseBookmoryMarkdownPure,
-    previewMigrationBatch,
-    executeMigrationBatch,
+  parseBookmoryMarkdown,
+  parseBookmoryMarkdownPure,
+  previewMigrationBatch,
+  executeMigrationBatch,
 } from '../../lib/bookmory';
 import { useTimer } from '../../context/TimerContext';
 import {
-    BsPlusLg,
-    BsStarFill,
-    BsBook,
-    BsClock,
-    BsTrash3,
-    BsPencilSquare,
-    BsSearch,
-    BsHeartFill,
-    BsFileEarmarkArrowUp,
+  BsPlusLg,
+  BsStarFill,
+  BsBook,
+  BsClock,
+  BsTrash3,
+  BsPencilSquare,
+  BsSearch,
+  BsHeartFill,
+  BsFileEarmarkArrowUp,
+  BsPalette2,
+  BsImages,
+  BsUpload,
+  BsStars,
+  BsSliders2,
+  BsX,
+  BsChevronDown,
 } from 'react-icons/bs';
 
+function toDateInputValue(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+  return '';
+}
+
 const statusTabs = [
-    { key: 'all', label: 'All' },
-    { key: 'reading', label: 'Reading' },
-    { key: 'completed', label: 'Completed' },
-    { key: 'want-to-read', label: 'To Read' },
-    { key: 'paused', label: 'Paused' },
-    { key: 'dropped', label: 'Dropped' },
-    { key: 'rereading', label: 'Rereading' },
+  { key: 'all', label: 'All', primary: true },
+  { key: 'reading', label: 'Reading', primary: true },
+  { key: 'want-to-read', label: 'Up Next', primary: true },
+  { key: 'completed', label: 'Finished', primary: true },
+  { key: 'favorites', label: 'Favorites', primary: true },
+  { key: 'wishlist', label: 'Wishlist', primary: false },
+  { key: 'paused', label: 'Paused', primary: false },
+  { key: 'dropped', label: 'Dropped', primary: false },
+  { key: 'rereading', label: 'Rereading', primary: false },
 ];
 
+const SORT_OPTIONS = [
+  { value: 'default', label: 'Series & shelf' },
+  { value: 'series-rows', label: 'By series (own rows)' },
+  { value: 'finished', label: 'Recently finished' },
+  { value: 'title', label: 'Title (A–Z)' },
+  { value: 'author', label: 'Author (A–Z)' },
+  { value: 'rating', label: 'Highest rated' },
+  { value: 'pages', label: 'Longest first' },
+];
+
+const VALID_FILTER_KEYS = new Set(statusTabs.map((t) => t.key));
+const VALID_SORT_VALUES = new Set(SORT_OPTIONS.map((o) => o.value));
+
+function resolveQueryFilter(params) {
+  const raw = (params.get('filter') || params.get('status') || '').trim().toLowerCase();
+  if (!raw) return null;
+  return VALID_FILTER_KEYS.has(raw) ? raw : null;
+}
+
+function resolveQuerySort(params) {
+  const raw = (params.get('sort') || '').trim().toLowerCase();
+  if (!raw) return null;
+  return VALID_SORT_VALUES.has(raw) ? raw : null;
+}
+
 const BooksPage = ({ darkMode, setDarkMode }) => {
-    const { user } = useAuth();
-    const [books, setBooks] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [filter, setFilter] = useState('all');
-    const [librarySearch, setLibrarySearch] = useState('');
+  const { user } = useAuth();
+  const notify = useDiaryToast();
+  const { shelfDecor, shelfConfig, updateShelfConfig } = useDiaryTheme();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialCachedBooks = user?.uid ? getCachedPrivateBooks(user.uid) : null;
+  const [books, setBooks] = useState(() => initialCachedBooks || []);
+  const [loading, setLoading] = useState(() => !initialCachedBooks);
+  const [filter, setFilter] = useState(() => resolveQueryFilter(searchParams) || 'all');
+  const [genreFilter, setGenreFilter] = useState('all');
+  const [sortBy, setSortBy] = useState(() => resolveQuerySort(searchParams) || 'default');
+  const [librarySearch, setLibrarySearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const searchInputRef = useRef(null);
+  const shelfView = shelfConfig.viewMode || 'spines';
+  const setShelfView = (next) => {
+    const resolved = typeof next === 'function' ? next(shelfView) : next;
+    updateShelfConfig({ viewMode: resolved });
+  };
 
-    // Add / Edit Modal state
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingBook, setEditingBook] = useState(null);
-    const { startTimer } = useTimer();
-    const handleStartReading = useCallback((book) => {
-        if (!book) return;
-        const id = String(book.id || book.coverId || (book.title || 'book').replace(/\s+/g, '-').toLowerCase());
-        startTimer({
-            mediaType: 'book',
-            itemId: id,
-            itemTitle: book.title,
-            itemCover: book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-M.jpg` : ''),
-            fromPage: book.currentPage || 0,
-            totalPages: book.pages || null,
-        });
-    }, [startTimer]);
-    const [title, setTitle] = useState('');
-    const [author, setAuthor] = useState('');
-    const [pages, setPages] = useState('');
-    const [currentPage, setCurrentPage] = useState('0');
-    const [status, setStatus] = useState('reading');
-    const [rating, setRating] = useState('5');
-    const [cover, setCover] = useState('');
-    const [favorite, setFavorite] = useState(false);
-    const [genres, setGenres] = useState('');
-    const [privateNotes, setPrivateNotes] = useState('');
-    const [currentOlKey, setCurrentOlKey] = useState('');
-    const [currentCoverId, setCurrentCoverId] = useState(null);
-    const [saving, setSaving] = useState(false);
-    const editSignature = JSON.stringify([title, author, pages, currentPage, status, rating, cover, favorite, genres, privateNotes]);
-    const closeEditorNow = useCallback(() => setIsModalOpen(false), []);
-    const draftGuard = useEditorDraftGuard(isModalOpen, editSignature, closeEditorNow);
+  const [quickPeekBook, setQuickPeekBook] = useState(null);
+  const handlePickShelfBook = useCallback((book) => setQuickPeekBook(book), []);
+  const [recentlyFinishedId, setRecentlyFinishedId] = useState(null);
+  const recentlyFinishedTimerRef = useRef(null);
+  const [spineBook, setSpineBook] = useState(null);
+  const [decorStudioOpen, setDecorStudioOpen] = useState(false);
+  const [shelfSlicerOpen, setShelfSlicerOpen] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
 
-    // Open Library + iTunes Books Auto-Search
-    const [searchQuery, setSearchQuery] = useState('');
-    const [searchResults, setSearchResults] = useState([]);
-    const [searching, setSearching] = useState(false);
-    const [hasSearched, setHasSearched] = useState(false);
-
-    // Bookmory import + cloud sync state
-    const importInputRef = useRef(null);
-    const [importing, setImporting] = useState(false);
-    const [importPreview, setImportPreview] = useState(null);
-    const [executingImport, setExecutingImport] = useState(false);
-    const [importMsg, setImportMsg] = useState(null);
-    const [searchParams, setSearchParams] = useSearchParams();
-
-    useEffect(() => {
-        if (!user) return;
-        const unsubscribe = watchPublicBooks(user.uid, (data) => {
-            setBooks(data);
-            setLoading(false);
-        });
-        return () => unsubscribe();
-    }, [user]);
-
-    // Live debounced auto-search (350ms)
-    useEffect(() => {
-        if (!isModalOpen) return;
-        const q = searchQuery.trim();
-        if (q.length < 2) return;
-
-        let cancelled = false;
-
-        const timer = setTimeout(async () => {
-            setSearching(true);
-            try {
-                const results = await searchBooks(q);
-                if (!cancelled) {
-                    setSearchResults(results);
-                    setHasSearched(true);
-                }
-            } catch (err) {
-                console.error('Book auto-search failed:', err);
-                if (!cancelled) {
-                    setSearchResults([]);
-                    setHasSearched(true);
-                }
-            } finally {
-                if (!cancelled) {
-                    setSearching(false);
-                }
-            }
-        }, 350);
-
-        return () => {
-            cancelled = true;
-            clearTimeout(timer);
-        };
-    }, [searchQuery, isModalOpen]);
-
-    const handleSearchQueryChange = (e) => {
-        const val = e.target.value;
-        setSearchQuery(val);
-        if (val.trim().length < 2) {
-            setSearchResults([]);
-            setSearching(false);
-            setHasSearched(false);
-        } else {
-            setSearching(true);
-        }
+  useEffect(() => {
+    return () => {
+      if (recentlyFinishedTimerRef.current) {
+        clearTimeout(recentlyFinishedTimerRef.current);
+      }
     };
+  }, []);
 
-    const openAddModal = () => {
-        setEditingBook(null);
-        setTitle('');
-        setAuthor('');
-        setPages('');
-        setCurrentPage('0');
-        setStatus('reading');
-        setRating('5');
-        setCover('');
-        setFavorite(false);
-        setGenres('');
-        setPrivateNotes('');
-        setCurrentOlKey('');
-        setCurrentCoverId(null);
-        setSearchQuery('');
-        setSearchResults([]);
-        setHasSearched(false);
-        setIsModalOpen(true);
-    };
+  // Add / Edit Modal state
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingBook, setEditingBook] = useState(null);
+  const [notesReady, setNotesReady] = useState(true);
+  const { startTimer } = useTimer();
 
-    // Query-based quick action consumption (UX-01)
-    const consumedActionRef = useRef(null);
-    useEffect(() => {
-        const action = searchParams.get('action');
-        if (!action || consumedActionRef.current === action) return;
-        consumedActionRef.current = action;
+  const handleStartReading = useCallback(
+    (book) => {
+      if (!book) return;
+      const id = getBookStableId(book);
+      startTimer({
+        mediaType: 'book',
+        itemId: id,
+        itemTitle: book.title,
+        itemAuthor: book.author || '',
+        itemCover: getBookCoverUrl(book, 'M'),
+        fromPage: book.currentPage || 0,
+        totalPages: book.pages || null,
+      });
+    },
+    [startTimer],
+  );
 
-        const timer = setTimeout(() => {
-            if (action === 'add') {
-                openAddModal();
-            } else if (action === 'log') {
-                const readingBook = books.find((b) => b.status === 'reading') || books[0];
-                if (readingBook) {
-                    handleStartReading(readingBook);
-                } else {
-                    openAddModal();
-                }
-            }
-            setSearchParams((prev) => {
-                const next = new URLSearchParams(prev);
-                next.delete('action');
-                return next;
-            }, { replace: true });
-        }, 0);
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [isbn, setIsbn] = useState('');
+  const [pages, setPages] = useState('');
+  const [currentPage, setCurrentPage] = useState('0');
+  const [status, setStatus] = useState('reading');
+  const [rating, setRating] = useState('5');
+  const [cover, setCover] = useState('');
+  const [favorite, setFavorite] = useState(false);
+  const [genres, setGenres] = useState('');
+  const [customShelves, setCustomShelves] = useState('');
+  const [publisher, setPublisher] = useState('');
+  const [publicationDate, setPublicationDate] = useState('');
+  const [startedOn, setStartedOn] = useState('');
+  const [finishedOn, setFinishedOn] = useState('');
+  const [wishlist, setWishlist] = useState(false);
+  const [editionDrawerOpen, setEditionDrawerOpen] = useState(false);
+  const [privateNotes, setPrivateNotes] = useState('');
+  const [currentOlKey, setCurrentOlKey] = useState('');
+  const [currentCoverId, setCurrentCoverId] = useState(null);
+  const [saving, setSaving] = useState(false);
 
-        return () => clearTimeout(timer);
-    }, [searchParams, setSearchParams, books, handleStartReading]);
+  // Cover Finder Gallery & Local Photo Upload
+  const coverFileRef = useRef(null);
+  const [coverCandidates, setCoverCandidates] = useState([]);
+  const [findingCovers, setFindingCovers] = useState(false);
+  const [coverError, setCoverError] = useState('');
 
-    const openEditModal = async (book) => {
-        const safeBookId = String(
-            book.id || book.coverId || (book.title || 'book').replace(/\s+/g, '-').toLowerCase()
+  const editSignature = JSON.stringify([
+    title,
+    author,
+    isbn,
+    pages,
+    currentPage,
+    status,
+    rating,
+    cover,
+    favorite,
+    genres,
+    customShelves,
+    publisher,
+    publicationDate,
+    startedOn,
+    finishedOn,
+    wishlist,
+    privateNotes,
+  ]);
+  const closeEditorNow = useCallback(() => setIsModalOpen(false), []);
+  const draftGuard = useEditorDraftGuard(isModalOpen, editSignature, closeEditorNow, notesReady);
+
+  // Google Books + Open Library + iTunes Books Auto-Search
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+
+  // Bookmory import + cloud sync state
+  const importInputRef = useRef(null);
+  const [importing, setImporting] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
+  const [executingImport, setExecutingImport] = useState(false);
+  const [importMsg, setImportMsg] = useState(null);
+
+  const queryFilter = resolveQueryFilter(searchParams);
+  const querySort = resolveQuerySort(searchParams);
+
+  // Sync URL query shelf links (?filter= / ?status= and ?sort=) on in-app navigation
+  useEffect(() => {
+    if (!queryFilter && !querySort) return undefined;
+    const timer = setTimeout(() => {
+      if (queryFilter) setFilter(queryFilter);
+      if (querySort) setSortBy(querySort);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [queryFilter, querySort]);
+
+  const handleFilterChange = useCallback(
+    (nextFilter) => {
+      setFilter(nextFilter);
+      if (searchParams.has('filter') || searchParams.has('status')) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('filter');
+            next.delete('status');
+            return next;
+          },
+          { replace: true },
         );
-        setEditingBook({ ...book, id: safeBookId });
-        setTitle(book.title || '');
-        setAuthor(book.author || '');
-        setPages(String(book.pages || ''));
-        setCurrentPage(String(book.currentPage || '0'));
-        setStatus(book.status || 'reading');
-        setRating(String(book.rating || '5'));
-        setCover(book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : ''));
-        setFavorite(Boolean(book.favorite));
-        setGenres(Array.isArray(book.genres) ? book.genres.join(', ') : (book.genres || ''));
-        setCurrentOlKey(book.olKey || '');
-        setCurrentCoverId(book.coverId || null);
-        setSearchQuery('');
-        setSearchResults([]);
-        setHasSearched(false);
-        setIsModalOpen(true);
+      }
+    },
+    [searchParams, setSearchParams],
+  );
 
-        // Fetch existing private notes asynchronously and populate state
-        if (user && safeBookId) {
-            try {
-                const notes = await getBookPrivateNotes(user.uid, safeBookId);
-                setPrivateNotes(notes);
-            } catch (err) {
-                console.error('Error fetching book private notes:', err);
-            }
+  const handleSortChange = useCallback(
+    (nextSort) => {
+      setSortBy(nextSort);
+      if (searchParams.has('sort')) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('sort');
+            return next;
+          },
+          { replace: true },
+        );
+      }
+    },
+    [searchParams, setSearchParams],
+  );
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const unsubscribe = watchPublicBooks(user.uid, (data) => {
+      setBooks(data);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, [user]);
+
+  // Live debounced auto-search (350ms)
+  useEffect(() => {
+    if (!isModalOpen) return undefined;
+    const q = searchQuery.trim();
+    if (q.length < 2) return undefined;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const results = await searchBooks(q, 15, { signal: controller.signal });
+        if (!cancelled) {
+          setSearchResults(results);
+          setHasSearched(true);
         }
-    };
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        recordClientError('BooksPage.autoSearch', err);
+        if (!cancelled) {
+          setSearchResults([]);
+          setHasSearched(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setSearching(false);
+        }
+      }
+    }, 350);
 
-    const handleSearchOL = async (e) => {
-        e.preventDefault();
-        if (!searchQuery.trim()) return;
-        setSearching(true);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [searchQuery, isModalOpen]);
+
+  const handleSearchQueryChange = (e) => {
+    const val = e.target.value;
+    setSearchQuery(val);
+    if (val.trim().length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      setHasSearched(false);
+    } else {
+      setSearching(true);
+    }
+  };
+
+  const openAddModal = useCallback(() => {
+    setEditingBook(null);
+    setTitle('');
+    setAuthor('');
+    setIsbn('');
+    setPages('');
+    setCurrentPage('0');
+    setStatus('reading');
+    setRating('5');
+    setCover('');
+    setFavorite(false);
+    setGenres('');
+    setCustomShelves('');
+    setPublisher('');
+    setPublicationDate('');
+    setStartedOn('');
+    setFinishedOn('');
+    setWishlist(false);
+    setEditionDrawerOpen(false);
+    setPrivateNotes('');
+    setCurrentOlKey('');
+    setCurrentCoverId(null);
+    setSearchQuery('');
+    setSearchResults([]);
+    setHasSearched(false);
+    setCoverCandidates([]);
+    setCoverError('');
+    setNotesReady(true);
+    setIsModalOpen(true);
+  }, []);
+
+  const openEditModal = useCallback(
+    async (book) => {
+      const safeBookId = getBookStableId(book);
+      setEditingBook({ ...book, id: safeBookId });
+      setTitle(book.title || '');
+      setAuthor(book.author || '');
+      setIsbn(book.isbn || '');
+      setPages(String(book.pages || ''));
+      setCurrentPage(String(book.currentPage || '0'));
+      setStatus(book.status || 'reading');
+      setRating(String(book.rating || '5'));
+      setCover(getBookCoverUrl(book, 'L'));
+      setFavorite(Boolean(book.favorite));
+      setGenres(Array.isArray(book.genres) ? book.genres.join(', ') : book.genres || '');
+      setCustomShelves(Array.isArray(book.customShelves) ? book.customShelves.join(', ') : '');
+      setPublisher(book.publisher || '');
+      setPublicationDate(book.publicationDate || '');
+      setStartedOn(toDateInputValue(book.startedOn));
+      setFinishedOn(toDateInputValue(book.finishedOn));
+      setWishlist(Boolean(book.wishlist));
+      setEditionDrawerOpen(false);
+      setPrivateNotes('');
+      setCurrentOlKey(book.olKey || '');
+      setCurrentCoverId(book.coverId || null);
+      setSearchQuery('');
+      setSearchResults([]);
+      setHasSearched(false);
+      setCoverCandidates([]);
+      setCoverError('');
+      setNotesReady(false);
+      setIsModalOpen(true);
+
+      if (user && safeBookId) {
         try {
-            const results = await searchBooks(searchQuery.trim());
-            setSearchResults(results);
-            setHasSearched(true);
+          const notes = await getBookPrivateNotes(user.uid, safeBookId);
+          setPrivateNotes(notes || '');
         } catch (err) {
-            console.error('Book search failed:', err);
-            setHasSearched(true);
+          recordClientError('BooksPage.fetchPrivateNotes', err);
         } finally {
-            setSearching(false);
+          setNotesReady(true);
         }
-    };
+      } else {
+        setNotesReady(true);
+      }
+    },
+    [user],
+  );
 
-    const selectOLBook = (book) => {
-        setTitle(book.title || '');
-        setAuthor(book.author || (Array.isArray(book.authors) ? book.authors.join(', ') : '') || 'Unknown Author');
-        setPages(book.pages != null ? String(book.pages) : '');
-        if (book.cover) setCover(book.cover);
-        if (book.genres?.length) setGenres(book.genres.join(', '));
-        if (book.olKey) setCurrentOlKey(book.olKey);
-        if (book.coverId) setCurrentCoverId(book.coverId);
-        setSearchQuery('');
-        setSearchResults([]);
-        setHasSearched(false);
-    };
+  // Query-based quick action & deep-edit consumption (UX-01).
+  // Waits for Firestore books hydration before acting on ?action=log or ?edit=.
+  useEffect(() => {
+    const action = searchParams.get('action');
+    const editId = searchParams.get('edit');
+    if (!action && !editId) return undefined;
+    if ((action === 'log' || editId) && loading) return undefined;
 
-    const handleSave = async (e) => {
-        e.preventDefault();
-        if (!title.trim()) return;
-        setSaving(true);
-
-        try {
-            const genresArray = genres.split(',').map(s => s.trim()).filter(Boolean);
-            await saveBook(
-                user.uid,
-                {
-                    ...(editingBook || {}),
-                    id: editingBook?.id,
-                    olKey: editingBook?.olKey || currentOlKey,
-                    coverId: editingBook?.coverId || currentCoverId,
-                    title: title.trim(),
-                    author: author.trim(),
-                    authors: [author.trim()],
-                    pages: Number(pages) || 0,
-                    currentPage: Number(currentPage) || 0,
-                    status,
-                    rating: Number(rating) || 0,
-                    cover: cover.trim(),
-                    favorite,
-                    genres: genresArray,
-                    startedOn: editingBook?.startedOn || '',
-                    finishedOn: editingBook?.finishedOn || (status === 'completed' ? new Date().toISOString().split('T')[0] : ''),
-                },
-                privateNotes
-            );
-            setIsModalOpen(false);
-        } catch (err) {
-            console.error('Failed to save book:', err);
-            alert('Failed to save book: ' + err.message);
-        } finally {
-            setSaving(false);
+    const timer = setTimeout(() => {
+      if (action === 'add') {
+        openAddModal();
+      } else if (action === 'log') {
+        const readingBook = books.find((b) => b.status === 'reading' || b.status === 'rereading') || books[0];
+        if (readingBook) {
+          handleStartReading(readingBook);
+        } else {
+          openAddModal();
         }
-    };
+      } else if (editId) {
+        const match = books.find((b) => getBookStableId(b) === editId || String(b.id) === editId);
+        if (match) openEditModal(match);
+      }
 
-    const handleDelete = async (bookId) => {
-        if (!window.confirm('Are you sure you want to delete this book?')) return;
-        try {
-            await deleteBook(user.uid, String(bookId));
-        } catch (err) {
-            alert('Failed to delete book: ' + err.message);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('action');
+          next.delete('edit');
+          next.delete('t');
+          return next;
+        },
+        { replace: true },
+      );
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [searchParams, setSearchParams, books, loading, handleStartReading, openAddModal, openEditModal]);
+
+  const handleSearchOL = async (e) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearching(true);
+    try {
+      const results = await searchBooks(searchQuery.trim());
+      setSearchResults(results);
+      setHasSearched(true);
+    } catch (err) {
+      recordClientError('BooksPage.searchBooks', err);
+      setHasSearched(true);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const selectOLBook = (book) => {
+    setTitle(book.title || '');
+    setAuthor(book.author || (Array.isArray(book.authors) ? book.authors.join(', ') : '') || 'Unknown Author');
+    if (book.isbn) setIsbn(book.isbn);
+    setPages(book.pages != null ? String(book.pages) : '');
+    if (book.cover) setCover(book.cover);
+    if (book.genres?.length) setGenres(book.genres.join(', '));
+    if (book.olKey) setCurrentOlKey(book.olKey);
+    if (book.coverId) setCurrentCoverId(book.coverId);
+    if (book.publisher) setPublisher(book.publisher);
+    if (book.publicationDate) setPublicationDate(book.publicationDate);
+    setSearchQuery('');
+    setSearchResults([]);
+    setHasSearched(false);
+  };
+
+  const handleFindCoversOnly = async () => {
+    if (!title.trim() && !isbn.trim()) {
+      setCoverError('Enter a book title or ISBN first to find edition covers.');
+      return;
+    }
+    setFindingCovers(true);
+    setCoverError('');
+    try {
+      const results = await searchCoverCandidates({
+        title: title.trim(),
+        author: author.trim(),
+        isbn: isbn.trim(),
+        olKey: currentOlKey,
+      });
+      setCoverCandidates(results);
+      if (results.length === 0) {
+        setCoverError('No edition covers found. You can paste a URL or upload your own photo below.');
+      }
+    } catch (err) {
+      setCoverError(err?.message || 'Cover search failed.');
+    } finally {
+      setFindingCovers(false);
+    }
+  };
+
+  const handleUploadCoverPhoto = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setCoverError('');
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, {
+        maxWidth: 280,
+        maxHeight: 420,
+        quality: 0.78,
+        maxBytes: 42_000,
+      });
+      setCover(dataUrl);
+      notify('Custom cover photo ready.');
+    } catch (err) {
+      setCoverError(err?.message || 'Could not process cover image.');
+    }
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setSaving(true);
+
+    try {
+      const genresArray = genres.split(',').map((s) => s.trim()).filter(Boolean);
+      const shelvesArray = customShelves.split(',').map((s) => s.trim()).filter(Boolean);
+      const savedId = await saveBook(
+        user.uid,
+        {
+          ...(editingBook || {}),
+          id: editingBook?.id,
+          olKey: editingBook?.olKey || currentOlKey,
+          coverId: editingBook?.coverId || currentCoverId,
+          isbn: isbn.trim() || null,
+          title: title.trim(),
+          author: author.trim(),
+          authors: [author.trim()],
+          pages: Number(pages) || 0,
+          currentPage: Number(currentPage) || 0,
+          status,
+          rating: Number(rating) || 0,
+          cover: cover.trim(),
+          favorite,
+          genres: genresArray,
+          customShelves: shelvesArray,
+          publisher: publisher.trim() || null,
+          publicationDate: publicationDate.trim() || null,
+          startedOn: startedOn || '',
+          finishedOn: finishedOn || (status === 'completed' ? getCurrentLocalDateKey() : ''),
+          wishlist: Boolean(wishlist),
+        },
+        privateNotes,
+      );
+      if (status === 'completed' && editingBook?.status !== 'completed') {
+        const resolvedId = savedId || (editingBook ? getBookStableId(editingBook) : null);
+        if (resolvedId) {
+          if (recentlyFinishedTimerRef.current) {
+            clearTimeout(recentlyFinishedTimerRef.current);
+          }
+          setRecentlyFinishedId(String(resolvedId));
+          recentlyFinishedTimerRef.current = setTimeout(() => {
+            setRecentlyFinishedId(null);
+            recentlyFinishedTimerRef.current = null;
+          }, 2400);
         }
-    };
+      }
+      setIsModalOpen(false);
+      notify(editingBook ? 'Book updated.' : 'Book added to your shelf.');
+    } catch (err) {
+      recordClientError('BooksPage.saveBook', err);
+      notify(`Failed to save book: ${err.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-    const handleImportFiles = async (e) => {
-        const files = Array.from(e.target.files || []);
-        e.target.value = '';
-        if (!files.length) return;
-        setImporting(true);
-        setImportMsg({ type: 'ok', text: `Analyzing ${files.length} file(s)...` });
-        try {
-            const candidates = [];
-            for (const f of files) {
-                const text = await f.text();
-                let markdownRecords = [text];
-                if (f.name.toLowerCase().endsWith('.bookmory')) throw new Error('Native .bookmory is a SQLite backup. First run scripts/convert_bookmory_backup.py locally, then choose its private JSON output.');
-                if (f.name.toLowerCase().endsWith('.json')) {
-                    const batch = JSON.parse(text);
-                    if (batch?.format === 'bookmory-native-candidates-v1' && Array.isArray(batch.entries)) {
-                        if (batch.entries.length > 5000) throw new Error('Import too large.');
-                        candidates.push(...batch.entries.filter((c) => c?.item?.title && c?.item?.mediaType === 'book'));
-                        continue;
-                    }
-                    if (batch?.format !== 'bookmory-markdown-batch-v1' || !Array.isArray(batch.entries)) {
-                        throw new Error('Choose the supplied Bookmory import JSON file or individual .md files.');
-                    }
-                    markdownRecords = batch.entries.map((entry) => entry.markdown);
-                }
-                for (const markdown of markdownRecords) {
-                const pure = parseBookmoryMarkdownPure(markdown);
-                if (pure && pure.item) {
-                    candidates.push(pure);
-                } else {
-                    const fallback = parseBookmoryMarkdown(markdown);
-                    if (fallback) {
-                        candidates.push({
-                            item: {
-                                schemaVersion: 2,
-                                id: fallback.id || fallback.title.replace(/\s+/g, '-').toLowerCase(),
-                                mediaType: 'book',
-                                title: fallback.title,
-                                creators: fallback.authors || (fallback.author ? [fallback.author] : ['Unknown Author']),
-                                status: fallback.status,
-                                rating: fallback.rating,
-                                progress: { unit: 'page', current: fallback.currentPage || 0, total: fallback.pages || null },
-                                favorite: fallback.favorite,
-                                visibility: 'private',
-                            },
-                            attempts: [],
-                            historicalAggregates: [],
-                            journalEntries: fallback.privateNotes ? [{
-                                schemaVersion: 2,
-                                id: `journal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                                body: fallback.privateNotes,
-                                visibility: 'private',
-                                type: 'review',
-                            }] : [],
-                        });
-                    }
-                }
-                }
+  const handleSaveSpine = async (book, spineStyle) => {
+    if (!user?.uid || !book) return;
+    const safeId = getBookStableId(book);
+    await saveBook(user.uid, {
+      ...book,
+      id: safeId,
+      spine: Object.keys(spineStyle || {}).length > 0 ? spineStyle : null,
+    });
+    notify('Spine style saved.');
+  };
+
+  const handleBatchUpdateSpines = async (updates) => {
+    if (!user?.uid || !Array.isArray(updates) || updates.length === 0) return;
+    for (const item of updates) {
+      if (!item?.book) continue;
+      const safeId = getBookStableId(item.book);
+      await saveBook(user.uid, {
+        ...item.book,
+        id: safeId,
+        spine: item.spine && Object.keys(item.spine).length > 0 ? item.spine : null,
+      });
+    }
+    notify(`Updated ${updates.length} book ${updates.length === 1 ? 'spine' : 'spines'}.`);
+  };
+
+  const handleDelete = (bookId) => {
+    setPendingDeleteId(String(bookId));
+  };
+
+  const confirmDeleteBook = async () => {
+    if (!pendingDeleteId) return;
+    const targetId = pendingDeleteId;
+    setPendingDeleteId(null);
+    try {
+      await deleteBook(user.uid, targetId);
+      notify('Book removed from your library.');
+    } catch (err) {
+      setImportMsg({ type: 'error', text: `Failed to delete book: ${err.message}` });
+    }
+  };
+
+  const handleImportFiles = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setImporting(true);
+    setImportMsg({ type: 'ok', text: `Analyzing ${files.length} file(s)...` });
+    try {
+      const candidates = [];
+      for (const f of files) {
+        const text = await f.text();
+        let markdownRecords = [text];
+        if (f.name.endsWith('.json')) {
+          const rawJson = JSON.parse(text);
+          const list = Array.isArray(rawJson) ? rawJson : rawJson.books || [];
+          if (list.length > 0) {
+            for (const b of list) {
+              candidates.push({
+                id: b.id,
+                title: b.title || 'Untitled Book',
+                author: b.author || (Array.isArray(b.authors) ? b.authors.join(', ') : 'Unknown Author'),
+                isbn: b.isbn || null,
+                pages: Number(b.pages) > 0 ? Number(b.pages) : null,
+                currentPage: Number(b.currentPage) || 0,
+                status: b.status || 'want-to-read',
+                rating: b.rating || null,
+                favorite: Boolean(b.favorite),
+                genres: Array.isArray(b.genres) ? b.genres : [],
+                cover: b.cover || '',
+                coverId: b.coverId || null,
+                startedOn: b.startedOn || null,
+                finishedOn: b.finishedOn || null,
+                privateNotes: b.privateNotes || '',
+                historicalAggregates: b.historicalAggregates || [],
+                publisher: b.publisher || null,
+                publicationDate: b.publicationDate || null,
+                language: b.language || null,
+                bookFormat: b.bookFormat || null,
+                purchases: Array.isArray(b.purchases) ? b.purchases : [],
+                bookmoryLogCount: Number(b.bookmoryLogCount) || 0,
+                wishlist: Boolean(b.wishlist),
+              });
             }
-
-            if (!candidates.length) {
-                setImportMsg({ type: 'error', text: 'No Bookmory books found. Select the converted native JSON batch, prepared Markdown JSON batch, or individual .md files.' });
-                return;
-            }
-
-            // Pure dry-run calculation without any mutations (DATA-01)
-            const remoteState = await getDiaryRepository(user.uid).getImportState();
-            const existingCanonicalIds = new Set(remoteState.items.map((item) => item.id));
-            // The legacy Books screen remains authoritative for current page/cover during the cutover.
-            const previewReport = previewMigrationBatch(candidates, {
-                ...remoteState,
-                items: [...books.filter((book) => !existingCanonicalIds.has(book.id)), ...remoteState.items],
-            });
-
-            setImportPreview({
-                previewReport,
-                candidates,
-                filesCount: files.length,
-            });
-            setImportMsg(null);
-        } catch (err) {
-            setImportMsg({ type: 'error', text: `Preview analysis failed: ${err.message}` });
-        } finally {
-            setImporting(false);
+            continue;
+          }
         }
-    };
-
-    const handleConfirmImport = async () => {
-        if (!importPreview || !user) return;
-        setExecutingImport(true);
-        setImportMsg({ type: 'ok', text: 'Executing safe import...' });
-
-        try {
-            const repo = getDiaryRepository(user.uid);
-            const report = importPreview.previewReport;
-
-            const executionResult = await executeMigrationBatch({
-                uid: user.uid,
-                previewReport: report,
-                repository: repo,
-                onProgress: ({ current, total, message }) => {
-                    setImportMsg({ type: 'ok', text: `[${current}/${total}] ${message}` });
-                },
-            });
-
-            // Mirror staged items to local storage mirror and saveBook for immediate UI reactivity
-            const staged = report.stagedEntities || {};
-            for (const item of (staged.items || [])) {
-                try {
-                    await saveBook(
-                        user.uid,
-                        {
-                            id: item.id,
-                            title: item.title,
-                            author: item.creators?.join(', ') || item.author || '',
-                            authors: item.creators || [item.author],
-                            pages: item.progress?.total ?? item.pages ?? null,
-                            currentPage: item.progress?.current ?? item.currentPage ?? 0,
-                            status: item.status,
-                            rating: item.rating,
-                            favorite: item.favorite,
-                            isbn: item.isbn || null,
-                            publisher: item.publisher || null,
-                            publicationDate: item.publicationDate || null,
-                            language: item.language || null,
-                            bookFormat: item.bookFormat || null,
-                            purchases: item.purchases || [],
-                            wishlist: item.wishlist || false,
-                            bookmoryLogCount: item.bookmoryLogCount || 0,
-                            cover: item.cover || '', 
-                            coverId: item.coverId || null,
-                            olKey: item.olKey || '',
-                            genres: item.tags || item.genres || [],
-                            startedOn: item.startedOn || '',
-                            finishedOn: item.finishedOn || '',
-                        },
-                        undefined // Never overwrite a private note during metadata import.
-                    );
-                } catch (err) {
-                    console.warn(`Local mirror update for ${item.title}:`, err);
-                }
-            }
-
-            // Mirror staged journal entries to saveJournalEntry
-            for (const j of (staged.journalEntries || [])) {
-                try {
-                    await saveJournalEntry(user.uid, {
-                        ...j,
-                        entryType: j.type || 'review',
-                        body: j.body,
-                        title: j.title || `Review: ${staged.items?.find(i => i.id === j.linkedMediaId)?.title || 'Book'}`,
-                        linkedMediaId: j.linkedMediaId,
-                        linkedMediaType: 'book',
-                    });
-                } catch (err) {
-                    console.warn('Journal entry mirror update:', err);
-                }
-            }
-
-            setImportPreview(null);
-            const summaryText = `Safe import complete: ${executionResult.importedCount} books, ${executionResult.sessionsCount || 0} precisely timed sessions, ${report.summary.duplicates} duplicates skipped.`;
-            setImportMsg({ type: 'ok', text: summaryText + '\nChanges are saved to Firebase automatically when connected.' });
-        } catch (err) {
-            setImportMsg({ type: 'error', text: `Execution failed: ${err.message}` });
-        } finally {
-            setExecutingImport(false);
+        for (const md of markdownRecords) {
+          const parsedPure = parseBookmoryMarkdownPure(md);
+          if (parsedPure) candidates.push(parsedPure);
+          else {
+            const legacy = parseBookmoryMarkdown(md);
+            if (legacy) candidates.push(legacy);
+          }
         }
-    };
+      }
+      if (!candidates.length) {
+        setImportMsg({ type: 'error', text: 'No valid Bookmory books were found in the selected file(s).' });
+        return;
+      }
+      const repo = getDiaryRepository(user.uid);
+      const existingState = await repo.getImportState();
+      const previewReport = previewMigrationBatch(candidates, existingState);
+      setImportPreview({ filesCount: files.length, candidates, previewReport });
+      setImportMsg(null);
+    } catch (err) {
+      setImportMsg({ type: 'error', text: `Preview failed: ${err.message}` });
+    } finally {
+      setImporting(false);
+    }
+  };
 
-    const filtered = books.filter(b => {
-        if (filter !== 'all' && b.status !== filter) return false;
+  const handleConfirmImport = async () => {
+    if (!importPreview || executingImport) return;
+    setExecutingImport(true);
+    try {
+      const repo = getDiaryRepository(user.uid);
+      const result = await executeMigrationBatch(importPreview.candidates, {
+        repository: repo,
+        saveLegacyBook: (bookPayload, notes) => saveBook(user.uid, bookPayload, notes),
+        saveJournalEntry: (entry) => saveJournalEntry(user.uid, entry),
+      });
+      setImportPreview(null);
+      setImportMsg({
+        type: 'ok',
+        text: `Imported ${result.summary.additions} new books, updated ${result.summary.updates}, skipped ${result.summary.duplicates} duplicates.`,
+      });
+    } catch (err) {
+      setImportMsg({ type: 'error', text: `Import failed: ${err.message}` });
+    } finally {
+      setExecutingImport(false);
+    }
+  };
+
+  const availableGenres = useMemo(() => {
+    const counts = new Map();
+    books.forEach((b) => {
+      const list = Array.isArray(b.genres) ? b.genres : [];
+      list.forEach((g) => {
+        const clean = String(g || '').trim();
+        if (clean) counts.set(clean, (counts.get(clean) || 0) + 1);
+      });
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 12)
+      .map(([name]) => name);
+  }, [books]);
+
+  const filtered = useMemo(() => {
+    return books
+      .filter((b) => {
+        if (filter === 'favorites') {
+          if (!b.favorite) return false;
+        } else if (filter === 'wishlist') {
+          if (!b.wishlist) return false;
+        } else if (filter !== 'all' && b.status !== filter) {
+          return false;
+        }
+        if (genreFilter !== 'all') {
+          const list = Array.isArray(b.genres) ? b.genres : [];
+          if (!list.includes(genreFilter)) return false;
+        }
         if (librarySearch.trim()) {
-            const q = librarySearch.toLowerCase().trim();
-            const titleMatch = (b.title || '').toLowerCase().includes(q);
-            const authorMatch = (b.author || '').toLowerCase().includes(q);
-            if (!titleMatch && !authorMatch) return false;
+          const q = librarySearch.toLowerCase().trim();
+          const titleMatch = (b.title || '').toLowerCase().includes(q);
+          const authorMatch = (b.author || '').toLowerCase().includes(q);
+          const genreMatch = Array.isArray(b.genres) && b.genres.some((g) => String(g).toLowerCase().includes(q));
+          const shelfMatch =
+            Array.isArray(b.customShelves) && b.customShelves.some((s) => String(s).toLowerCase().includes(q));
+          const isbnMatch = String(b.isbn || '').toLowerCase().includes(q);
+          if (!titleMatch && !authorMatch && !genreMatch && !shelfMatch && !isbnMatch) return false;
         }
         return true;
-    }).sort((a, b) => {
-        if (filter === 'completed') {
+      })
+      .sort((a, b) => {
+        if (sortBy === 'title') return String(a.title || '').localeCompare(String(b.title || ''));
+        if (sortBy === 'author') return String(a.author || '').localeCompare(String(b.author || ''));
+        if (sortBy === 'rating') return (Number(b.rating) || 0) - (Number(a.rating) || 0);
+        if (sortBy === 'pages') return (Number(b.pages) || 0) - (Number(a.pages) || 0);
+        if (sortBy === 'finished') {
+          const timeA = a.finishedOn ? new Date(a.finishedOn).getTime() : 0;
+          const timeB = b.finishedOn ? new Date(b.finishedOn).getTime() : 0;
+          if (timeA !== timeB) return timeB - timeA;
+        }
+        if (filter === 'all') {
+          const rank = (s) =>
+            s === 'reading' || s === 'rereading'
+              ? 0
+              : s === 'completed'
+                ? 1
+                : s === 'want-to-read' || s === 'paused'
+                  ? 2
+                  : 3;
+          const diff = rank(a.status) - rank(b.status);
+          if (diff !== 0) return diff;
+          if (a.status === 'completed' && b.status === 'completed') {
             const timeA = a.finishedOn ? new Date(a.finishedOn).getTime() : 0;
             const timeB = b.finishedOn ? new Date(b.finishedOn).getTime() : 0;
             if (timeA !== timeB) return timeB - timeA;
-        }
-        if (filter === 'all') {
-            if (a.status === 'reading' && b.status !== 'reading') return -1;
-            if (b.status === 'reading' && a.status !== 'reading') return 1;
-            if (a.status === 'completed' && b.status === 'completed') {
-                const timeA = a.finishedOn ? new Date(a.finishedOn).getTime() : 0;
-                const timeB = b.finishedOn ? new Date(b.finishedOn).getTime() : 0;
-                if (timeA !== timeB) return timeB - timeA;
-            }
-            if (a.status === 'completed' && b.status !== 'completed') return -1;
-            if (b.status === 'completed' && a.status !== 'completed') return 1;
-            if (a.status === 'want-to-read' && b.status === 'dropped') return -1;
-            if (a.status === 'want-to-read' && a.status === 'dropped') return 1;
+          }
         }
         return 0;
-    });
+      });
+  }, [books, filter, genreFilter, librarySearch, sortBy]);
 
-    const readingCount = books.filter(b => b.status === 'reading').length;
-    const completedCount = books.filter(b => b.status === 'completed').length;
+  const readingCount = books.filter((b) => b.status === 'reading' || b.status === 'rereading').length;
+  const completedCount = books.filter((b) => b.status === 'completed').length;
+  const primaryStatusTabs = statusTabs.filter((t) => t.primary);
+  const secondaryStatusTabs = statusTabs.filter((t) => !t.primary);
+  const isSecondaryStatusActive = secondaryStatusTabs.some((t) => t.key === filter);
+  const activeFilterCount =
+    (genreFilter !== 'all' ? 1 : 0) +
+    (sortBy !== 'default' ? 1 : 0) +
+    (isSecondaryStatusActive ? 1 : 0);
 
-    return (
-        <BottomTabs title="Books Diary" darkMode={darkMode} setDarkMode={setDarkMode}>
-            {/* Library Switch */}
-            <LibrarySegmentedSwitch />
+  const shelfRows = useMemo(() => {
+    const organizeRow = (list) => (sortBy === 'default' ? sortBooksBySeries(list) : list);
 
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                <div>
-                    <h1 className="text-2xl font-display font-bold text-primary dark:text-gray-100">
-                        Bookshelf &amp; Reading
-                    </h1>
-                    <p className="text-xs text-secondary dark:text-gray-400 mt-0.5">
-                        Track reading progress, log finished books, and record sessions
-                    </p>
-                </div>
+    if (sortBy === 'series-rows') {
+      return buildSeriesShelfRows(filtered);
+    }
 
-                <div className="flex flex-wrap items-center gap-2">
-                    <input
-                        ref={importInputRef}
-                        type="file"
-                        accept=".md,.txt,.json,text/markdown,text/plain,application/json"
-                        multiple
-                        className="hidden"
-                        onChange={handleImportFiles}
-                    />
+    if (filter !== 'all' || genreFilter !== 'all' || librarySearch.trim()) {
+      const label = librarySearch.trim()
+        ? `Matches for "${librarySearch.trim()}"`
+        : genreFilter !== 'all'
+          ? genreFilter
+          : statusTabs.find((t) => t.key === filter)?.label || 'Books';
+      return [{ id: 'filtered', label, books: organizeRow(filtered) }];
+    }
 
-                    <button
-                        onClick={() => importInputRef.current?.click()}
-                        disabled={importing}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 text-xs font-semibold text-secondary dark:text-gray-300 hover:text-primary dark:hover:text-gray-100 transition-colors cursor-pointer disabled:opacity-60"
-                        title="Choose private native-converted Bookmory JSON, prepared 51-book JSON, or exported .md files"
-                    >
-                        <BsFileEarmarkArrowUp className="w-4 h-4" />
-                        {importing ? 'Importing...' : 'Import Files'}
-                    </button>
-
-                    <button
-                        onClick={openAddModal}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-primary dark:bg-gray-100 text-white dark:text-gray-900 font-semibold text-xs hover:opacity-90 transition-opacity cursor-pointer shadow-sm"
-                    >
-                        <BsPlusLg className="w-3.5 h-3.5" />
-                        Add Book
-                    </button>
-                </div>
-            </div>
-
-            {importMsg && (
-                <div
-                    className={`mb-4 p-3 rounded-xl text-xs whitespace-pre-line border ${
-                        importMsg.type === 'error'
-                            ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-300'
-                            : importMsg.type === 'warn'
-                            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300'
-                            : 'bg-green-50 dark:bg-green-950/40 border-green-200 dark:border-green-900/50 text-green-700 dark:text-green-300'
-                    }`}
-                >
-                    {importMsg.text}
-                </div>
-            )}
-
-            {/* Quick Metrics */}
-            <div className="grid grid-cols-3 gap-3 mb-6">
-                <div className="bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-2xl p-4 text-center shadow-sm">
-                    <p className="text-2xl font-display font-bold text-primary dark:text-gray-100">
-                        {books.length}
-                    </p>
-                    <p className="text-[11px] text-secondary dark:text-gray-400 mt-1 uppercase tracking-wider">
-                        Total Books
-                    </p>
-                </div>
-                <div className="bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-2xl p-4 text-center shadow-sm">
-                    <p className="text-2xl font-display font-bold text-blue-500">
-                        {readingCount}
-                    </p>
-                    <p className="text-[11px] text-secondary dark:text-gray-400 mt-1 uppercase tracking-wider">
-                        Reading
-                    </p>
-                </div>
-                <div className="bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-2xl p-4 text-center shadow-sm">
-                    <p className="text-2xl font-display font-bold text-green-500">
-                        {completedCount}
-                    </p>
-                    <p className="text-[11px] text-secondary dark:text-gray-400 mt-1 uppercase tracking-wider">
-                        Done
-                    </p>
-                </div>
-            </div>
-
-            {/* Filter Tabs & Search */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-                <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
-                    {statusTabs.map((tab) => (
-                        <button
-                            key={tab.key}
-                            onClick={() => setFilter(tab.key)}
-                            className={`text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                                filter === tab.key
-                                    ? 'bg-primary text-white dark:bg-gray-100 dark:text-gray-900'
-                                    : 'bg-white dark:bg-gray-900 text-secondary dark:text-gray-400 border border-border dark:border-gray-800 hover:border-gray-400'
-                            }`}
-                        >
-                            {tab.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="relative min-w-[200px]">
-                    <BsSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-secondary dark:text-gray-500" />
-                    <input
-                        type="text"
-                        placeholder="Search books..."
-                        value={librarySearch}
-                        onChange={(e) => setLibrarySearch(e.target.value)}
-                        className="w-full pl-9 pr-3 py-1.5 rounded-xl text-xs bg-white dark:bg-gray-900 border border-border dark:border-gray-800 text-primary dark:text-gray-100 focus:outline-none focus:border-primary dark:focus:border-gray-600"
-                    />
-                </div>
-            </div>
-
-            {/* Books Grid */}
-            {loading ? (
-                <div className="py-20 text-center">
-                    <div className="w-8 h-8 border-2 border-primary/20 border-t-primary dark:border-gray-700 dark:border-t-gray-100 rounded-full animate-spin mx-auto" />
-                </div>
-            ) : filtered.length === 0 ? (
-                <div className="text-center py-16 bg-white dark:bg-gray-900 border border-dashed border-border dark:border-gray-800 rounded-2xl p-8">
-                    <BsBook className="w-10 h-10 text-secondary dark:text-gray-600 mx-auto mb-3" />
-                    <p className="text-sm font-semibold text-primary dark:text-gray-200">
-                        {books.length === 0 ? 'Your bookshelf is waiting' : 'No books match these filters'}
-                    </p>
-                    {books.length > 0 && <button type="button" onClick={() => { setFilter('all'); setLibrarySearch(''); }} className="diary-press mt-4 min-h-11 px-4 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-semibold">Clear filters</button>}
-                </div>
-            ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                    {filtered.map((book) => {
-                        const safeBookId = String(
-                            book.id || book.coverId || (book.title || 'book').replace(/\s+/g, '-').toLowerCase()
-                        );
-                        const bookWithId = { ...book, id: safeBookId };
-                        const coverSrc = book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-M.jpg` : '');
-                        return (
-                            <div
-                                key={safeBookId}
-                                className="bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between group hover:border-primary/40 dark:hover:border-gray-700 transition-colors"
-                            >
-                                <Link to={`/app/books/${safeBookId}`} className="block flex-1 cursor-pointer">
-                                    <div className="relative aspect-[2/3] bg-gray-100 dark:bg-gray-800 overflow-hidden">
-                                        {coverSrc ? (
-                                            <img
-                                                src={coverSrc}
-                                                alt={book.title}
-                                                className="w-full h-full object-contain group-hover:scale-[1.025] transition-transform duration-300"
-                                                loading="lazy"
-                                                decoding="async"
-                                                width="176" height="264"
-                                            />
-                                        ) : (
-                                            <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-secondary">
-                                                {book.title}
-                                            </div>
-                                        )}
-                                        {book.favorite && (
-                                            <span className="absolute top-2 left-2 text-pink-500 drop-shadow-sm">
-                                                <BsHeartFill className="w-3.5 h-3.5" />
-                                            </span>
-                                        )}
-                                        {book.rating && (
-                                            <span className="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-black/60 text-white backdrop-blur-sm flex items-center gap-1">
-                                                <BsStarFill className="w-2.5 h-2.5 text-amber-400" />
-                                                {book.rating}
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    <div className="p-3">
-                                        <h3 className="font-semibold text-xs text-primary dark:text-gray-100 line-clamp-2 min-h-[2rem] group-hover:text-blue-500 transition-colors">
-                                            {book.title}
-                                        </h3>
-                                        <p className="text-[11px] text-secondary dark:text-gray-400 truncate mt-0.5">
-                                            {book.author}
-                                        </p>
-
-                                        {/* Progress bar */}
-                                        <div className="mt-2 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                                            <div
-                                                className={`h-full rounded-full diary-progress-fill ${
-                                                    book.status === 'completed'
-                                                        ? 'bg-green-500'
-                                                        : book.status === 'want-to-read'
-                                                        ? 'bg-amber-400'
-                                                        : 'bg-blue-500'
-                                                }`}
-                                                style={{ width: `${book.progress || 0}%` }}
-                                            />
-                                        </div>
-                                        <p className="text-[10px] text-secondary dark:text-gray-500 mt-1">
-                                            {book.status === 'completed' ? 'Completed' : (book.pages ? `${book.currentPage || 0} / ${book.pages} p. (${book.progress || 0}%)` : `${book.currentPage || 0} pages read`)}
-                                        </p>
-                                        <div className="flex flex-wrap gap-1 mt-2">
-                                            {((Array.isArray(book.genres) && book.genres.length > 0 ? book.genres : (Array.isArray(book.tags) ? book.tags : [])).slice(0, 2)).map(g => (
-                                                <span key={g} className="text-[9px] px-1.5 py-0.5 rounded-full bg-pink-50 text-pink-600 dark:bg-pink-900/20 dark:text-pink-400 font-medium">
-                                                    {g}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </Link>
-
-                                <div className="px-3 pb-2 pt-1 border-t border-border/40 dark:border-gray-800/40 flex items-center justify-end gap-1">
-                                    <button
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleStartReading(bookWithId);
-                                        }}
-                                        className="diary-press min-w-11 min-h-11 inline-flex items-center justify-center text-secondary dark:text-gray-400 hover:text-green-600 dark:hover:text-green-400 cursor-pointer"
-                                        title="Reading Timer"
-                                        aria-label={`Reading timer for ${book.title}`}
-                                    >
-                                        <BsClock className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            openEditModal(bookWithId);
-                                        }}
-                                        className="diary-press min-w-11 min-h-11 inline-flex items-center justify-center text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 cursor-pointer"
-                                        title="Edit Book"
-                                        aria-label={`Edit ${book.title}`}
-                                    >
-                                        <BsPencilSquare className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleDelete(safeBookId);
-                                        }}
-                                        className="diary-press min-w-11 min-h-11 inline-flex items-center justify-center text-secondary dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
-                                        title="Delete Book"
-                                        aria-label={`Delete ${book.title}`}
-                                    >
-                                        <BsTrash3 className="w-3.5 h-3.5" />
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
-
-            {/* Add / Edit Book Modal */}
-            {isModalOpen && (
-                <DiaryEditorModal title={editingBook ? 'Edit Book' : 'Add Book to Shelf'} onClose={draftGuard.requestClose} busy={saving} footer={<>
-                    <button type="button" onClick={draftGuard.requestClose} disabled={saving} className="min-h-11 rounded-xl px-5 text-sm font-semibold text-gray-600 dark:text-gray-300">Cancel</button>
-                    <button type="submit" form="book-editor-form" disabled={saving} className="min-h-11 rounded-xl bg-sky-600 px-6 text-sm font-bold text-white disabled:opacity-60">{saving ? 'Saving…' : 'Save Book'}</button>
-                </>}>
-
-                        {/* Auto-Search Books (Open Library + iTunes Books) */}
-                        <form onSubmit={handleSearchOL} className="mb-4">
-                            <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                Auto-Fill Book Info (Type title or author to search automatically)
-                            </label>
-                            <div className="flex gap-2">
-                                <input
-                                    type="text"
-                                    value={searchQuery}
-                                    onChange={handleSearchQueryChange}
-                                    placeholder="Type book title or author..."
-                                    className="flex-1 px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-xs"
-                                />
-                                <button
-                                    type="submit"
-                                    disabled={searching}
-                                    className="px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-                                >
-                                    <BsSearch className="w-3 h-3" />
-                                    {searching ? 'Searching...' : 'Search'}
-                                </button>
-                            </div>
-
-                            {searching && (
-                                <div className="mt-2 p-2.5 text-xs text-secondary dark:text-gray-400 bg-gray-50 dark:bg-gray-800/60 rounded-lg flex items-center gap-2">
-                                    <div className="w-3.5 h-3.5 border-2 border-primary/30 border-t-primary dark:border-gray-600 dark:border-t-gray-200 rounded-full animate-spin" />
-                                    Searching books...
-                                </div>
-                            )}
-
-                            {!searching && searchResults.length > 0 && (
-                                <div className="mt-2 max-h-48 overflow-y-auto border border-border dark:border-gray-800 rounded-lg p-1 space-y-1 bg-white dark:bg-gray-900 shadow-inner">
-                                    {searchResults.map((r, i) => (
-                                        <div
-                                            key={r.olKey || i}
-                                            onClick={() => selectOLBook(r)}
-                                            className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg cursor-pointer flex items-center gap-2.5 text-xs transition-colors"
-                                        >
-                                            {r.cover ? (
-                                                <img
-                                                    src={r.cover}
-                                                    alt=""
-                                                    className="w-7 h-10 rounded object-cover flex-shrink-0 bg-gray-200 dark:bg-gray-700"
-                                                />
-                                            ) : (
-                                                <div className="w-7 h-10 rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center flex-shrink-0">
-                                                    <BsBook className="w-3.5 h-3.5 text-secondary" />
-                                                </div>
-                                            )}
-                                            <div className="min-w-0 flex-1">
-                                                <p className="font-semibold text-primary dark:text-gray-100 truncate">
-                                                    {r.title}
-                                                </p>
-                                                <p className="text-[10px] text-secondary dark:text-gray-400 truncate">
-                                                    {[
-                                                        r.author,
-                                                        r.pages ? `${r.pages} pages` : null,
-                                                        r.genres?.slice(0, 2).join(', '),
-                                                    ]
-                                                        .filter(Boolean)
-                                                        .join(' · ')}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-
-                            {!searching && hasSearched && searchQuery.trim().length >= 2 && searchResults.length === 0 && (
-                                <p className="mt-2 text-xs text-secondary dark:text-gray-400 italic px-1">
-                                    No matches found for &ldquo;{searchQuery.trim()}&rdquo; &mdash; you can still enter details manually below.
-                                </p>
-                            )}
-                        </form>
-
-                        <form id="book-editor-form" onSubmit={handleSave} className="space-y-3">
-                            <div>
-                                <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                    Book Title *
-                                </label>
-                                <input
-                                    type="text"
-                                    value={title}
-                                    onChange={(e) => setTitle(e.target.value)}
-                                    required
-                                    className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                    Author(s)
-                                </label>
-                                <input
-                                    type="text"
-                                    value={author}
-                                    onChange={(e) => setAuthor(e.target.value)}
-                                    placeholder="Author name"
-                                    className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                        Shelf Status
-                                    </label>
-                                    <DiarySelect label="Shelf status" value={status} onChange={setStatus} options={[{ value: 'reading', label: 'Reading' },{ value: 'completed', label: 'Completed' },{ value: 'want-to-read', label: 'Want to Read' },{ value: 'dropped', label: 'Dropped' }]} />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                        Rating (1 - 5)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        max="5"
-                                        step="0.5"
-                                        value={rating}
-                                        onChange={(e) => setRating(e.target.value)}
-                                        className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                        Current Page
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        value={currentPage}
-                                        onChange={(e) => setCurrentPage(e.target.value)}
-                                        className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                        Total Pages
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        value={pages}
-                                        onChange={(e) => setPages(e.target.value)}
-                                        className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                    />
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                    Cover Image URL
-                                </label>
-                                <div className="flex items-center gap-3">
-                                    <input
-                                        type="url"
-                                        value={cover}
-                                        onChange={(e) => setCover(e.target.value)}
-                                        placeholder="https://..."
-                                        className="flex-1 px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                    />
-                                    {cover && (
-                                        <img
-                                            src={cover}
-                                            alt="Book cover preview"
-                                            className="w-9 h-12 rounded-lg object-cover border border-border dark:border-gray-700 flex-shrink-0 bg-gray-100 dark:bg-gray-800"
-                                        />
-                                    )}
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-medium text-secondary dark:text-gray-400 mb-1">
-                                    Genres (comma separated)
-                                </label>
-                                <input
-                                    type="text"
-                                    value={genres}
-                                    onChange={(e) => setGenres(e.target.value)}
-                                    placeholder="Fantasy, Romance, Sci-Fi"
-                                    className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-sm"
-                                />
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-1">
-                                <input
-                                    id="book-fav"
-                                    type="checkbox"
-                                    checked={favorite}
-                                    onChange={(e) => setFavorite(e.target.checked)}
-                                    className="w-4 h-4 rounded text-pink-500 focus:ring-pink-500 cursor-pointer"
-                                />
-                                <label htmlFor="book-fav" className="text-xs font-medium text-primary dark:text-gray-200 cursor-pointer">
-                                    Mark as Favorite Book
-                                </label>
-                            </div>
-
-                            <div className="pt-2 border-t border-border dark:border-gray-800">
-                                <label className="block text-xs font-semibold text-secondary dark:text-gray-400 mb-1">
-                                    Private Reading Notes (Hidden from Public Website)
-                                </label>
-                                <textarea
-                                    rows="3"
-                                    value={privateNotes}
-                                    onChange={(e) => setPrivateNotes(e.target.value)}
-                                    placeholder="Thoughts, quotes, or notes stored in your private subcollection..."
-                                    className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-border dark:border-gray-700 rounded-lg text-xs resize-none"
-                                />
-                            </div>
-                        </form>
-                </DiaryEditorModal>
-            )}
-            {draftGuard.confirmDiscard && <ConfirmDiscardDialog onStay={draftGuard.keepEditing} onDiscard={draftGuard.discard}/>}
-
-            {importPreview && <BookmoryImportPreview preview={importPreview} busy={executingImport} onClose={() => setImportPreview(null)} onConfirm={handleConfirmImport} />}
-
-        </BottomTabs>
+    const reading = organizeRow(filtered.filter((b) => b.status === 'reading' || b.status === 'rereading'));
+    const upNext = organizeRow(filtered.filter((b) => b.status === 'want-to-read' || b.status === 'paused'));
+    const favorites = organizeRow(filtered.filter((b) => b.favorite));
+    const favIds = new Set(favorites.map((b) => getBookStableId(b)));
+    const finished = organizeRow(
+      filtered.filter(
+        (b) => b.status === 'completed' && (!shelfConfig.dedupeFavorites || !favIds.has(getBookStableId(b))),
+      ),
     );
+    const other = organizeRow(
+      filtered.filter(
+        (b) => !['reading', 'rereading', 'want-to-read', 'paused', 'completed'].includes(b.status),
+      ),
+    );
+
+    // Build custom named shelves (e.g., "Train Reads", "Comfort Re-reads")
+    const customMap = new Map();
+    filtered.forEach((b) => {
+      if (!Array.isArray(b.customShelves)) return;
+      b.customShelves.forEach((name) => {
+        const clean = String(name || '').trim();
+        if (!clean) return;
+        const arr = customMap.get(clean) || [];
+        arr.push(b);
+        customMap.set(clean, arr);
+      });
+    });
+    const customRows = Array.from(customMap.entries()).map(([name, list]) => ({
+      id: `custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      label: name,
+      badge: 'Custom shelf',
+      books: organizeRow(list),
+    }));
+
+    return [
+      { id: 'reading', label: 'Reading now', books: reading },
+      ...customRows,
+      { id: 'next', label: 'Up next', books: upNext },
+      ...(favorites.length > 0 ? [{ id: 'favorites', label: 'Favorites', books: favorites }] : []),
+      { id: 'done', label: 'Finished', books: finished },
+      ...(other.length > 0 ? [{ id: 'other', label: 'Other shelves', books: other }] : []),
+    ].filter((r) => r.books.length > 0);
+  }, [filtered, filter, genreFilter, librarySearch, shelfConfig.dedupeFavorites, sortBy]);
+
+  return (
+    <DiaryShell title="Library" darkMode={darkMode} setDarkMode={setDarkMode}>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".md,.txt,.json,text/markdown,text/plain,application/json"
+        multiple
+        className="hidden"
+        onChange={handleImportFiles}
+      />
+
+      {/* Row 1: Calm Editorial Header + Compact Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3.5">
+        <div className="min-w-0">
+          <h1 className="diary-font-head text-[30px] leading-tight font-semibold">Library</h1>
+          <p className="text-xs mt-0.5 diary-tabular" style={{ color: 'var(--t-muted)' }}>
+            {books.length} {books.length === 1 ? 'book' : 'books'}
+            {readingCount > 0 ? ` · ${readingCount} reading` : ''}
+            {completedCount > 0 ? ` · ${completedCount} finished` : ''}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <LibrarySegmentedSwitch />
+          {shelfView !== 'grid' && (
+            <button
+              type="button"
+              onClick={() => setDecorStudioOpen(true)}
+              className="diary-press min-w-[44px] min-h-[44px] rounded-full inline-flex items-center justify-center"
+              style={{
+                background: 'var(--t-surface)',
+                color: 'var(--t-ink)',
+                border: 'var(--t-line)',
+              }}
+              aria-label="Decorate bookshelves"
+              title="Decorate shelves"
+            >
+              <BsStars className="w-4 h-4" style={{ color: 'var(--t-accent)' }} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="diary-press inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full font-bold text-xs shadow-sm"
+            style={{
+              background: 'var(--t-accent)',
+              color: 'var(--t-on-accent)',
+            }}
+            aria-label="Add Book"
+          >
+            <BsPlusLg className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Add</span>
+          </button>
+        </div>
+      </div>
+
+      {importMsg && (
+        <div
+          className="mb-3.5 p-3 rounded-2xl text-xs whitespace-pre-line"
+          style={{
+            background: 'var(--t-surface)',
+            color: 'var(--t-ink)',
+            border: '1.5px solid var(--t-accent)',
+          }}
+        >
+          {importMsg.text}
+        </div>
+      )}
+
+      {/* Row 2: Single Calm Filter & Search Strip (Progressive Disclosure) */}
+      <div className="space-y-2.5 mb-5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !searchOpen;
+              setSearchOpen(next);
+              if (next) {
+                requestAnimationFrame(() => searchInputRef.current?.focus());
+              } else if (librarySearch) {
+                setLibrarySearch('');
+              }
+            }}
+            aria-expanded={searchOpen}
+            aria-label="Search library"
+            title="Search books"
+            className="diary-press shrink-0 min-w-[44px] min-h-[44px] rounded-full inline-flex items-center justify-center"
+            style={{
+              background: searchOpen || librarySearch ? 'var(--t-accent)' : 'var(--t-surface)',
+              color: searchOpen || librarySearch ? 'var(--t-on-accent)' : 'var(--t-ink)',
+              border: searchOpen || librarySearch ? '1px solid transparent' : 'var(--t-line)',
+            }}
+          >
+            <BsSearch className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto py-0.5" style={{ scrollbarWidth: 'none' }}>
+            {primaryStatusTabs.map((tab) => {
+              const active = filter === tab.key;
+              return (
+                <button
+                  type="button"
+                  key={tab.key}
+                  onClick={() => handleFilterChange(tab.key)}
+                  className="diary-press shrink-0 text-xs px-3.5 min-h-[44px] rounded-full font-bold whitespace-nowrap"
+                  style={{
+                    background: active ? 'var(--t-accent)' : 'var(--t-surface)',
+                    color: active ? 'var(--t-on-accent)' : 'var(--t-ink)',
+                    border: active ? '1px solid transparent' : 'var(--t-line)',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((prev) => !prev)}
+            aria-expanded={filtersOpen}
+            aria-label="Filters, sort, view, and import"
+            title="Filters, sort & view"
+            className="diary-press shrink-0 min-h-[44px] min-w-[44px] px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            style={{
+              background: filtersOpen || activeFilterCount > 0 ? 'var(--t-accent)' : 'var(--t-surface)',
+              color: filtersOpen || activeFilterCount > 0 ? 'var(--t-on-accent)' : 'var(--t-ink)',
+              border: filtersOpen || activeFilterCount > 0 ? '1px solid transparent' : 'var(--t-line)',
+            }}
+          >
+            <BsSliders2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Filters</span>
+            {activeFilterCount > 0 && (
+              <span className="text-[10px] font-extrabold diary-tabular">{activeFilterCount}</span>
+            )}
+          </button>
+        </div>
+
+        {/* Expandable Search Input */}
+        {(searchOpen || librarySearch) && (
+          <div className="relative">
+            <BsSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 opacity-60" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              placeholder="Search title, author, genre, shelf, or ISBN..."
+              value={librarySearch}
+              onChange={(e) => setLibrarySearch(e.target.value)}
+              className="w-full pl-9 pr-11 min-h-[44px] rounded-full text-xs focus:outline-none"
+              style={{
+                background: 'var(--t-surface)',
+                color: 'var(--t-ink)',
+                border: 'var(--t-line)',
+              }}
+            />
+            {librarySearch && (
+              <button
+                type="button"
+                onClick={() => setLibrarySearch('')}
+                aria-label="Clear library search"
+                className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full inline-flex items-center justify-center opacity-70 hover:opacity-100"
+              >
+                <BsX className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Active Secondary Filter Summary Chips (when drawer is closed) */}
+        {!filtersOpen && activeFilterCount > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isSecondaryStatusActive && (
+              <button
+                type="button"
+                onClick={() => handleFilterChange('all')}
+                className="diary-press px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1"
+                style={{ background: 'var(--t-surface)', color: 'var(--t-ink)', border: 'var(--t-line)' }}
+              >
+                {statusTabs.find((t) => t.key === filter)?.label}
+                <BsX className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            {genreFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setGenreFilter('all')}
+                className="diary-press px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1"
+                style={{ background: 'var(--t-surface)', color: 'var(--t-ink)', border: 'var(--t-line)' }}
+              >
+                {genreFilter}
+                <BsX className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            {sortBy !== 'default' && (
+              <button
+                type="button"
+                onClick={() => handleSortChange('default')}
+                className="diary-press px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1"
+                style={{ background: 'var(--t-surface)', color: 'var(--t-ink)', border: 'var(--t-line)' }}
+              >
+                {SORT_OPTIONS.find((o) => o.value === sortBy)?.label}
+                <BsX className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Expandable Shelf Tools Drawer (View mode, Sort, Genres, More statuses, Import) */}
+        {filtersOpen && (
+          <div className="diary-surface p-3.5 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <span className="block text-[11px] font-bold mb-1.5" style={{ color: 'var(--t-muted)' }}>
+                  Display style
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'spines', label: 'Spines' },
+                    { id: 'covers', label: 'Show covers' },
+                    { id: 'grid', label: 'Card grid' },
+                  ].map((mode) => {
+                    const active = shelfView === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setShelfView(mode.id)}
+                        className="diary-press min-h-[36px] px-2 rounded-xl text-[11px] font-bold"
+                        style={{
+                          background: active ? 'var(--t-accent)' : 'rgba(127, 110, 95, 0.14)',
+                          color: active ? 'var(--t-on-accent)' : 'var(--t-ink)',
+                        }}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-bold mb-1.5" style={{ color: 'var(--t-muted)' }}>
+                  Sort order
+                </span>
+                <DiarySelect label="Sort books" value={sortBy} onChange={handleSortChange} options={SORT_OPTIONS} />
+              </div>
+            </div>
+
+            {availableGenres.length > 0 && (
+              <div>
+                <span className="block text-[11px] font-bold mb-1.5" style={{ color: 'var(--t-muted)' }}>
+                  Genres
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setGenreFilter('all')}
+                    className="diary-press px-2.5 min-h-[30px] rounded-full text-[11px] font-bold"
+                    style={{
+                      background: genreFilter === 'all' ? 'var(--t-ink)' : 'rgba(127, 110, 95, 0.14)',
+                      color: genreFilter === 'all' ? 'var(--t-bg)' : 'var(--t-muted)',
+                    }}
+                  >
+                    All genres
+                  </button>
+                  {availableGenres.map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setGenreFilter(genreFilter === g ? 'all' : g)}
+                      className="diary-press px-2.5 min-h-[30px] rounded-full text-[11px] font-bold"
+                      style={{
+                        background: genreFilter === g ? 'var(--t-ink)' : 'rgba(127, 110, 95, 0.14)',
+                        color: genreFilter === g ? 'var(--t-bg)' : 'var(--t-muted)',
+                      }}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div
+              className="pt-2.5 flex flex-wrap items-center justify-between gap-2"
+              style={{ borderTop: '1px solid var(--t-line-color)' }}
+            >
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {secondaryStatusTabs.map((tab) => {
+                  const active = filter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => handleFilterChange(active ? 'all' : tab.key)}
+                      className="diary-press px-2.5 min-h-[32px] rounded-full text-[11px] font-bold"
+                      style={{
+                        background: active ? 'var(--t-accent)' : 'rgba(127, 110, 95, 0.14)',
+                        color: active ? 'var(--t-on-accent)' : 'var(--t-muted)',
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                disabled={importing}
+                className="diary-press inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full text-[11px] font-bold disabled:opacity-60"
+                style={{
+                  background: 'rgba(127, 110, 95, 0.16)',
+                  color: 'var(--t-ink)',
+                }}
+                title="Choose Bookmory JSON or exported .md files"
+              >
+                <BsFileEarmarkArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                {importing ? 'Importing...' : 'Import Bookmory'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Tactile Shelves (Spines / Covers) OR Themed Card Grid */}
+      {loading ? (
+        <div className="py-20 text-center">
+          <div
+            className="w-8 h-8 border-2 rounded-full animate-spin mx-auto"
+            style={{ borderColor: 'var(--t-line-color)', borderTopColor: 'var(--t-accent)' }}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="diary-surface text-center py-14 p-8">
+          <BsBook className="w-10 h-10 mx-auto mb-3" style={{ color: 'var(--t-accent)' }} />
+          <p className="diary-font-head text-lg font-semibold">
+            {books.length === 0 ? 'Your bookshelf is waiting' : 'No books match these filters'}
+          </p>
+          {books.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                handleFilterChange('all');
+                setGenreFilter('all');
+                setLibrarySearch('');
+              }}
+              className="diary-press mt-4 min-h-[44px] px-5 rounded-full text-sm font-bold"
+              style={{ background: 'var(--t-accent)', color: 'var(--t-on-accent)' }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      ) : shelfView !== 'grid' ? (
+        <TactileShelf
+          rows={shelfRows}
+          viewMode={shelfView}
+          showDecor={shelfDecor}
+          layout={shelfConfig.layout}
+          plankFinish={shelfConfig.plankFinish}
+          decorProps={shelfConfig.props}
+          hangingVines={shelfConfig.hangingVines}
+          vineStyle={shelfConfig.vineStyle}
+          hangingLights={shelfConfig.hangingLights}
+          spineStyle={shelfConfig.spineStyle}
+          decorPlacement={shelfConfig.decorPlacement}
+          totalBookCount={books.length}
+          activeBookId={quickPeekBook ? getBookStableId(quickPeekBook) : null}
+          recentlyFinishedId={recentlyFinishedId}
+          onPickBook={handlePickShelfBook}
+        />
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+          {filtered.map((book) => {
+            const safeBookId = getBookStableId(book);
+            const bookWithId = { ...book, id: safeBookId };
+            const progressRatio = Math.max(0, Math.min(1, (Number(book.progress) || 0) / 100));
+            return (
+              <div key={safeBookId} className="diary-surface overflow-hidden flex flex-col justify-between group">
+                <Link to={`/app/books/${encodeURIComponent(safeBookId)}`} className="block flex-1 cursor-pointer">
+                  <div className="relative aspect-[2/3] overflow-hidden">
+                    <DiaryBookCover book={bookWithId} className="w-full h-full" style={{ borderRadius: 0 }} />
+                    {book.favorite && (
+                      <span
+                        className="absolute top-2 left-2 drop-shadow-sm"
+                        style={{ color: 'var(--t-favorite)' }}
+                      >
+                        <BsHeartFill className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                    {Number(book.rating) > 0 && (
+                      <span
+                        className="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1"
+                        style={{ background: 'var(--t-badge-bg)', color: 'var(--t-badge-ink)' }}
+                      >
+                        <BsStarFill className="w-2.5 h-2.5" style={{ color: 'var(--t-star)' }} />
+                        {book.rating}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-3">
+                    <h3 className="diary-font-head font-semibold text-xs line-clamp-2 min-h-[2rem]" style={{ color: 'var(--t-ink)' }}>
+                      {book.title}
+                    </h3>
+                    <p className="text-[11px] truncate mt-0.5" style={{ color: 'var(--t-muted)' }}>
+                      {book.author}
+                    </p>
+
+                    <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ background: 'rgba(127, 110, 95, 0.25)' }}>
+                      <div
+                        className="w-full h-full rounded-full motion-safe:transition-transform motion-safe:duration-300"
+                        style={{
+                          transform: `scaleX(${progressRatio})`,
+                          transformOrigin: 'left',
+                          background: 'var(--t-accent)',
+                        }}
+                      />
+                    </div>
+                    <p className="text-[10px] mt-1 diary-tabular" style={{ color: 'var(--t-muted)' }}>
+                      {book.status === 'completed'
+                        ? 'Completed'
+                        : book.pages
+                          ? `${book.currentPage || 0} / ${book.pages} p. (${book.progress || 0}%)`
+                          : `${book.currentPage || 0} pages read`}
+                    </p>
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {(Array.isArray(book.genres) && book.genres.length > 0 ? book.genres : Array.isArray(book.tags) ? book.tags : [])
+                        .slice(0, 2)
+                        .map((g) => (
+                          <span
+                            key={g}
+                            className="text-[9px] px-2 py-0.5 rounded-full font-bold"
+                            style={{ background: 'rgba(127, 110, 95, 0.16)', color: 'var(--t-ink)' }}
+                          >
+                            {g}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                </Link>
+
+                <div
+                  className="px-1.5 pb-1.5 pt-1 flex items-center justify-end gap-0.5"
+                  style={{ borderTop: '1px solid var(--t-line-color)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleStartReading(bookWithId);
+                    }}
+                    className="diary-press min-w-[44px] min-h-[44px] inline-flex items-center justify-center cursor-pointer"
+                    style={{ color: 'var(--t-muted)' }}
+                    title="Reading Timer"
+                    aria-label={`Reading timer for ${book.title}`}
+                  >
+                    <BsClock className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSpineBook(bookWithId);
+                    }}
+                    className="diary-press min-w-[44px] min-h-[44px] inline-flex items-center justify-center cursor-pointer"
+                    style={{ color: 'var(--t-muted)' }}
+                    title="Customize Spine"
+                    aria-label={`Customize spine for ${book.title}`}
+                  >
+                    <BsPalette2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEditModal(bookWithId);
+                    }}
+                    className="diary-press min-w-[44px] min-h-[44px] inline-flex items-center justify-center cursor-pointer"
+                    style={{ color: 'var(--t-muted)' }}
+                    title="Edit Book"
+                    aria-label={`Edit ${book.title}`}
+                  >
+                    <BsPencilSquare className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDelete(safeBookId);
+                    }}
+                    className="diary-press min-w-[44px] min-h-[44px] inline-flex items-center justify-center cursor-pointer"
+                    style={{ color: 'var(--t-danger)' }}
+                    title="Delete Book"
+                    aria-label={`Delete ${book.title}`}
+                  >
+                    <BsTrash3 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add / Edit Book Modal — Fully Theme-Aligned + Cover Finder + Upload */}
+      {isModalOpen && (
+        <DiaryEditorModal
+          title={editingBook ? 'Edit Book' : 'Add Book to Shelf'}
+          onClose={draftGuard.requestClose}
+          busy={saving}
+          footer={
+            <>
+              {editingBook && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setSpineBook(editingBook)}
+                  className="diary-press min-h-11 rounded-full px-3.5 text-xs font-bold mr-auto inline-flex items-center gap-1.5"
+                  style={{ background: 'rgba(127, 110, 95, 0.14)', color: 'var(--t-paper-ink)' }}
+                >
+                  <BsPalette2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Spine
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={draftGuard.requestClose}
+                disabled={saving}
+                className="diary-press min-h-11 rounded-full px-5 text-sm font-semibold"
+                style={{ background: 'rgba(127, 110, 95, 0.14)', color: 'var(--t-paper-ink)' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="book-editor-form"
+                disabled={saving}
+                className="diary-press min-h-11 rounded-full px-6 text-sm font-bold disabled:opacity-60"
+                style={{ background: 'var(--t-paper-accent)', color: 'var(--t-paper-on-accent)' }}
+              >
+                {saving ? 'Saving…' : 'Save Book'}
+              </button>
+            </>
+          }
+        >
+          {/* Multi-Source Auto-Search (Google Books + Open Library + iTunes + ISBN) */}
+          <form onSubmit={handleSearchOL} className="mb-4">
+            <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--t-paper-muted)' }}>
+              Auto-Fill Book Info (Title, Author, or ISBN)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={handleSearchQueryChange}
+                placeholder="Search title, author, or ISBN-13..."
+                className="diary-paper-input flex-1 px-3 py-2 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={searching}
+                className="diary-press px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5 shrink-0"
+                style={{ background: 'rgba(127, 110, 95, 0.16)', color: 'var(--t-paper-ink)' }}
+              >
+                <BsSearch className="w-3 h-3" />
+                {searching ? 'Searching...' : 'Search'}
+              </button>
+            </div>
+
+            {searching && (
+              <div
+                className="mt-2 p-2.5 text-xs rounded-xl flex items-center gap-2"
+                style={{ background: 'rgba(127, 110, 95, 0.08)', color: 'var(--t-paper-muted)' }}
+              >
+                <div
+                  className="w-3.5 h-3.5 border-2 rounded-full animate-spin"
+                  style={{ borderColor: 'var(--t-line-color)', borderTopColor: 'var(--t-paper-accent)' }}
+                />
+                Searching Google Books, Open Library &amp; iTunes...
+              </div>
+            )}
+
+            {!searching && searchResults.length > 0 && (
+              <div
+                className="mt-2 max-h-52 overflow-y-auto rounded-2xl p-1.5 space-y-1 shadow-inner"
+                style={{ background: 'var(--t-paper)', border: '1px solid var(--t-line-color)' }}
+              >
+                {searchResults.map((r, i) => (
+                  <button
+                    type="button"
+                    key={r.olKey || r.googleId || i}
+                    onClick={() => selectOLBook(r)}
+                    className="w-full p-2 rounded-xl cursor-pointer flex items-center gap-2.5 text-xs text-left transition-colors"
+                    style={{ color: 'var(--t-paper-ink)' }}
+                  >
+                    <DiaryBookCover book={r} src={r.cover} width={28} height={40} compact showCrease={false} />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold truncate">{r.title}</p>
+                      <p className="text-[11px] truncate" style={{ color: 'var(--t-paper-muted)' }}>
+                        {[r.author, r.pages ? `${r.pages} pages` : null, r.genres?.slice(0, 2).join(', ')]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!searching && hasSearched && searchQuery.trim().length >= 2 && searchResults.length === 0 && (
+              <p className="mt-2 text-xs italic px-1" style={{ color: 'var(--t-paper-muted)' }}>
+                No matches found for &ldquo;{searchQuery.trim()}&rdquo; — you can enter details manually below.
+              </p>
+            )}
+          </form>
+
+          <form id="book-editor-form" onSubmit={handleSave} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                Book Title *
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                required
+                className="diary-paper-input px-3 py-2"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Author(s)
+                </label>
+                <input
+                  type="text"
+                  value={author}
+                  onChange={(e) => setAuthor(e.target.value)}
+                  placeholder="Author name"
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  ISBN (optional)
+                </label>
+                <input
+                  type="text"
+                  value={isbn}
+                  onChange={(e) => setIsbn(e.target.value)}
+                  placeholder="9780..."
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Shelf Status
+                </label>
+                <DiarySelect
+                  label="Shelf status"
+                  value={status}
+                  onChange={setStatus}
+                  options={[
+                    { value: 'reading', label: 'Reading' },
+                    { value: 'completed', label: 'Completed' },
+                    { value: 'want-to-read', label: 'Want to Read' },
+                    { value: 'paused', label: 'Paused' },
+                    { value: 'dropped', label: 'Dropped' },
+                    { value: 'rereading', label: 'Rereading' },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Rating (0 – 5)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="5"
+                  step="0.5"
+                  value={rating}
+                  onChange={(e) => setRating(e.target.value)}
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Current Page
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={currentPage}
+                  onChange={(e) => setCurrentPage(e.target.value)}
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Total Pages
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={pages}
+                  onChange={(e) => setPages(e.target.value)}
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+            </div>
+
+            {/* Cover URL + Edition Gallery Finder + Local Photo Upload */}
+            <div
+              className="rounded-2xl p-3 space-y-2.5"
+              style={{ background: 'rgba(127, 110, 95, 0.07)', border: '1px solid var(--t-line-color)' }}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-xs font-bold" style={{ color: 'var(--t-paper-muted)' }}>
+                  Book Cover
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleFindCoversOnly}
+                    disabled={findingCovers}
+                    className="diary-press min-h-[34px] px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5"
+                    style={{ background: 'rgba(127, 110, 95, 0.16)', color: 'var(--t-paper-ink)' }}
+                  >
+                    <BsImages className="w-3 h-3" aria-hidden="true" />
+                    {findingCovers ? 'Finding...' : 'Find covers'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => coverFileRef.current?.click()}
+                    className="diary-press min-h-[34px] px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5"
+                    style={{ background: 'rgba(127, 110, 95, 0.16)', color: 'var(--t-paper-ink)' }}
+                  >
+                    <BsUpload className="w-3 h-3" aria-hidden="true" />
+                    Upload photo
+                  </button>
+                  <input
+                    ref={coverFileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadCoverPhoto}
+                    className="sr-only"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <input
+                  type="url"
+                  value={cover}
+                  onChange={(e) => setCover(e.target.value)}
+                  placeholder="https://... or upload photo"
+                  className="diary-paper-input flex-1 px-3 py-2 text-xs"
+                />
+                <DiaryBookCover
+                  book={{ title: title || 'Preview', author, cover, id: editingBook?.id }}
+                  src={cover}
+                  width={36}
+                  height={52}
+                  compact
+                  showCrease={false}
+                />
+              </div>
+
+              {coverError && (
+                <p className="text-[11px] font-semibold" style={{ color: 'var(--t-danger-paper)' }}>
+                  {coverError}
+                </p>
+              )}
+
+              {coverCandidates.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--t-paper-muted)' }}>
+                    Tap an edition cover to apply (keeps your title &amp; notes untouched):
+                  </p>
+                  <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+                    {coverCandidates.map((cand, idx) => (
+                      <button
+                        key={`${cand.url}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          setCover(cand.url);
+                          setCoverCandidates([]);
+                        }}
+                        className="diary-press shrink-0 rounded-lg overflow-hidden border-2"
+                        style={{
+                          borderColor: cover === cand.url ? 'var(--t-paper-accent)' : 'transparent',
+                        }}
+                        title={cand.label}
+                      >
+                        <DiaryBookCover book={{ title: cand.label }} src={cand.url} width={54} height={80} compact showCrease={false} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Genres (comma separated)
+                </label>
+                <input
+                  type="text"
+                  value={genres}
+                  onChange={(e) => setGenres(e.target.value)}
+                  placeholder="Fantasy, Romance, Sci-Fi"
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                  Custom Shelves (comma separated)
+                </label>
+                <input
+                  type="text"
+                  value={customShelves}
+                  onChange={(e) => setCustomShelves(e.target.value)}
+                  placeholder="Train Reads, Comfort Re-reads"
+                  className="diary-paper-input px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div
+              className="rounded-2xl overflow-hidden"
+              style={{
+                background: 'var(--t-paper-input-bg)',
+                border: '1px solid var(--t-line-color)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setEditionDrawerOpen((prev) => !prev)}
+                aria-expanded={editionDrawerOpen}
+                className="diary-press w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left"
+              >
+                <span className="text-xs font-bold shrink-0" style={{ color: 'var(--t-paper-ink)' }}>
+                  Edition &amp; dates (optional)
+                </span>
+                <span className="flex items-center gap-2 min-w-0">
+                  {!editionDrawerOpen && (publisher.trim() || startedOn || finishedOn || wishlist) && (
+                    <span className="text-[11px] truncate" style={{ color: 'var(--t-paper-muted)' }}>
+                      {[
+                        publisher.trim() || null,
+                        startedOn || finishedOn ? 'Dates set' : null,
+                        wishlist ? 'Wishlist' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  )}
+                  <BsChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                      editionDrawerOpen ? 'rotate-180' : ''
+                    }`}
+                    style={{ color: 'var(--t-paper-muted)' }}
+                    aria-hidden="true"
+                  />
+                </span>
+              </button>
+
+              {editionDrawerOpen && (
+                <div
+                  className="px-3.5 pb-3.5 pt-3 space-y-3"
+                  style={{ borderTop: '1px solid var(--t-line-color)' }}
+                >
+                  <div>
+                    <label
+                      htmlFor="book-publisher"
+                      className="block text-xs font-bold mb-1"
+                      style={{ color: 'var(--t-paper-muted)' }}
+                    >
+                      Publisher
+                    </label>
+                    <input
+                      id="book-publisher"
+                      type="text"
+                      value={publisher}
+                      onChange={(e) => setPublisher(e.target.value)}
+                      placeholder="e.g. Tor Books, Penguin Classics"
+                      className="diary-paper-input px-3 py-2"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="book-started-on"
+                        className="block text-xs font-bold mb-1"
+                        style={{ color: 'var(--t-paper-muted)' }}
+                      >
+                        Started on
+                      </label>
+                      <input
+                        id="book-started-on"
+                        type="date"
+                        value={startedOn}
+                        onChange={(e) => setStartedOn(e.target.value)}
+                        className="diary-paper-input px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="book-finished-on"
+                        className="block text-xs font-bold mb-1"
+                        style={{ color: 'var(--t-paper-muted)' }}
+                      >
+                        Finished on
+                      </label>
+                      <input
+                        id="book-finished-on"
+                        type="date"
+                        value={finishedOn}
+                        onChange={(e) => setFinishedOn(e.target.value)}
+                        className="diary-paper-input px-3 py-2"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div>
+                      <span className="block text-xs font-bold" style={{ color: 'var(--t-paper-ink)' }}>
+                        On wishlist
+                      </span>
+                      <span className="text-[11px]" style={{ color: 'var(--t-paper-muted)' }}>
+                        Mark to buy or borrow later
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={wishlist}
+                      aria-label="On wishlist"
+                      onClick={() => setWishlist((prev) => !prev)}
+                      className="diary-press shrink-0 h-8 w-12 rounded-full p-1 inline-flex items-center transition-colors"
+                      style={{
+                        background: wishlist ? 'var(--t-paper-accent)' : 'rgba(127, 110, 95, 0.28)',
+                      }}
+                    >
+                      <span
+                        className="block w-6 h-6 rounded-full transition-transform"
+                        style={{
+                          background: wishlist ? 'var(--t-paper-on-accent)' : 'var(--t-paper)',
+                          transform: wishlist ? 'translateX(16px)' : 'translateX(0)',
+                        }}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                id="book-fav"
+                type="checkbox"
+                checked={favorite}
+                onChange={(e) => setFavorite(e.target.checked)}
+                className="w-4 h-4 rounded cursor-pointer"
+              />
+              <label htmlFor="book-fav" className="text-xs font-bold cursor-pointer" style={{ color: 'var(--t-paper-ink)' }}>
+                Mark as Favorite Book
+              </label>
+            </div>
+
+            <div className="pt-2.5" style={{ borderTop: '1px solid var(--t-line-color)' }}>
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--t-paper-muted)' }}>
+                Private Reading Notes (Hidden from Public Website)
+              </label>
+              <textarea
+                rows="3"
+                value={privateNotes}
+                onChange={(e) => setPrivateNotes(e.target.value)}
+                placeholder="Thoughts, quotes, or notes stored in your private subcollection..."
+                className="diary-paper-input px-3 py-2 text-xs resize-none"
+              />
+            </div>
+          </form>
+        </DiaryEditorModal>
+      )}
+
+      {draftGuard.confirmDiscard && <ConfirmDiscardDialog onStay={draftGuard.keepEditing} onDiscard={draftGuard.discard} />}
+
+      <Suspense fallback={null}>
+        {importPreview && (
+          <BookmoryImportPreview
+            preview={importPreview}
+            busy={executingImport}
+            onClose={() => setImportPreview(null)}
+            onConfirm={handleConfirmImport}
+          />
+        )}
+
+        {quickPeekBook && (
+          <BookQuickPeekSheet
+            book={quickPeekBook}
+            isOpen={!!quickPeekBook}
+            onClose={() => setQuickPeekBook(null)}
+            onStartReading={handleStartReading}
+            onEdit={openEditModal}
+            onDelete={handleDelete}
+            onCustomizeSpine={(book) => setSpineBook(book)}
+          />
+        )}
+
+        {spineBook && (
+          <SpineStudioSheet
+            book={spineBook}
+            isOpen={Boolean(spineBook)}
+            onClose={() => setSpineBook(null)}
+            onSaveSpine={handleSaveSpine}
+          />
+        )}
+
+        {decorStudioOpen && (
+          <ShelfDecorStudioSheet
+            isOpen={decorStudioOpen}
+            onClose={() => setDecorStudioOpen(false)}
+            books={books}
+            onBatchUpdateSpines={handleBatchUpdateSpines}
+            onOpenShelfSlicer={() => {
+              setDecorStudioOpen(false);
+              setShelfSlicerOpen(true);
+            }}
+          />
+        )}
+
+        {shelfSlicerOpen && (
+          <ShelfPhotoSlicerSheet
+            isOpen={shelfSlicerOpen}
+            onClose={() => setShelfSlicerOpen(false)}
+            books={books}
+            onApplyBatchSpines={handleBatchUpdateSpines}
+          />
+        )}
+      </Suspense>
+
+      <DiaryConfirmSheet
+        isOpen={!!pendingDeleteId}
+        title="Delete this book?"
+        message="This removes the book from your library shelf. Reading session logs remain intact."
+        confirmLabel="Delete book"
+        destructive
+        onConfirm={confirmDeleteBook}
+        onCancel={() => setPendingDeleteId(null)}
+      />
+    </DiaryShell>
+  );
 };
 
 BooksPage.propTypes = {
-    darkMode: PropTypes.bool.isRequired,
-    setDarkMode: PropTypes.func.isRequired,
+  darkMode: PropTypes.bool.isRequired,
+  setDarkMode: PropTypes.func.isRequired,
 };
 
 export default BooksPage;

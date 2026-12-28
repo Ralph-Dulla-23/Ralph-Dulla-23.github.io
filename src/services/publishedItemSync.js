@@ -3,7 +3,8 @@ import { db, auth } from '../lib/firebase.js';
 import { toPublicShelfItem } from '../domain/publicProjection.js';
 
 // Contains identifiers only, never private notes or journal data.
-const QUEUE_KEY = 'diary_public_refresh_pending_v1';
+export const PUBLIC_REFRESH_QUEUE_KEY = 'diary_public_refresh_pending_v1';
+const QUEUE_KEY = PUBLIC_REFRESH_QUEUE_KEY;
 let running = null;
 
 function readQueue() {

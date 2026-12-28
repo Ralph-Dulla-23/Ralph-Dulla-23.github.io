@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from './fetchWithTimeout.js';
+
 /**
  * Steam Integration Utilities
  * Handles loading synced Steam profile data, recent activity, and playtime lookup.
@@ -7,6 +9,7 @@ export const DEFAULT_STEAM_ID = '76561198417375364';
 export const DEFAULT_PROFILE_URL = `https://steamcommunity.com/profiles/${DEFAULT_STEAM_ID}/`;
 
 let cachedSteamData = null;
+let inFlightSteamPromise = null;
 
 /**
  * Fetch static synced Steam stats from public/data/steam-stats.json
@@ -18,42 +21,55 @@ export async function loadSteamStats(forceRefresh = false) {
         return cachedSteamData;
     }
 
-    const nodeProcess = typeof globalThis !== 'undefined' ? globalThis.process : undefined;
-    if (typeof window === 'undefined' && nodeProcess?.cwd) {
-        try {
-            const fsName = 'node:fs';
-            const pathName = 'node:path';
-            const fs = await import(/* @vite-ignore */ fsName);
-            const path = await import(/* @vite-ignore */ pathName);
-            const filePath = path.resolve(nodeProcess.cwd(), 'public', 'data', 'steam-stats.json');
-            if (fs.existsSync(filePath)) {
-                const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-                cachedSteamData = data;
-                return data;
-            }
-        } catch {
-            // fallback to fetch
-        }
+    if (inFlightSteamPromise && !forceRefresh) {
+        return inFlightSteamPromise;
     }
 
-    try {
-        const baseUrl = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
-            ? import.meta.env.BASE_URL
-            : '/';
-        const cleanBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-        const url = `${cleanBase}data/steam-stats.json${forceRefresh ? `?_=${Date.now()}` : ''}`;
+    const requestPromise = (async () => {
+        const nodeProcess = typeof globalThis !== 'undefined' ? globalThis.process : undefined;
+        if (typeof window === 'undefined' && nodeProcess?.cwd) {
+            try {
+                const fsName = 'node:fs';
+                const pathName = 'node:path';
+                const fs = await import(/* @vite-ignore */ fsName);
+                const path = await import(/* @vite-ignore */ pathName);
+                const filePath = path.resolve(nodeProcess.cwd(), 'public', 'data', 'steam-stats.json');
+                if (fs.existsSync(filePath)) {
+                    const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+                    cachedSteamData = data;
+                    return data;
+                }
+            } catch {
+                // fallback to fetch
+            }
+        }
 
-        const res = await fetch(url);
-        if (!res.ok) {
+        try {
+            const baseUrl = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+                ? import.meta.env.BASE_URL
+                : '/';
+            const cleanBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+            const url = `${cleanBase}data/steam-stats.json${forceRefresh ? `?_=${Date.now()}` : ''}`;
+
+            const res = await fetchWithTimeout(url, { timeoutMs: 6000 });
+            if (!res.ok) {
+                return null;
+            }
+
+            const data = await res.json();
+            cachedSteamData = data;
+            return data;
+        } catch {
             return null;
         }
+    })().finally(() => {
+        if (inFlightSteamPromise === requestPromise) {
+            inFlightSteamPromise = null;
+        }
+    });
 
-        const data = await res.json();
-        cachedSteamData = data;
-        return data;
-    } catch {
-        return null;
-    }
+    inFlightSteamPromise = requestPromise;
+    return requestPromise;
 }
 
 /**

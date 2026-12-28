@@ -8,6 +8,7 @@ import {
 import { auth } from '../lib/firebase';
 import { OWNER_UID, isOwner } from '../lib/config';
 import { clearSessionFeeds } from '../hooks/sessionFeed';
+import { clearBookmoryHistoryFeeds } from '../hooks/useBookmoryHistory';
 import { clearPrivateMediaSubscriptions, clearPrivateLocalStorage } from '../lib/db';
 import { flushPublishedItemRefreshes, startPublishedItemAutoRefresh } from '../services/publishedItemSync';
 
@@ -20,6 +21,16 @@ const AuthContext = createContext({
     logout: async () => {},
 });
 
+function clearPrivateOwnerState() {
+    clearSessionFeeds(); // Remove private in-memory session snapshots on sign-out.
+    clearBookmoryHistoryFeeds();
+    clearPrivateMediaSubscriptions();
+    clearPrivateLocalStorage();
+    void import('../components/diary/ReadingGoals')
+        .then((m) => m.clearReadingGoalsCache?.())
+        .catch(() => {});
+}
+
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(Boolean(auth));
@@ -31,9 +42,7 @@ export const AuthProvider = ({ children }) => {
         const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
             if (currentUser && isOwner(currentUser)) void flushPublishedItemRefreshes();
             if (!currentUser || !isOwner(currentUser)) {
-                clearSessionFeeds();
-                clearPrivateMediaSubscriptions();
-                clearPrivateLocalStorage();
+                clearPrivateOwnerState();
             }
             setUser(currentUser ?? null);
             setLoading(false);
@@ -56,9 +65,7 @@ export const AuthProvider = ({ children }) => {
 
     const logout = async () => {
         if (auth) await firebaseSignOut(auth);
-        clearSessionFeeds(); // Remove private in-memory session snapshots on sign-out.
-        clearPrivateMediaSubscriptions();
-        clearPrivateLocalStorage();
+        clearPrivateOwnerState();
         setUser(null);
     };
 

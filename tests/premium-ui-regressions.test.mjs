@@ -36,12 +36,14 @@ test('reading-first home uses actual session records and preserves unknown state
 });
 
 test('quick action dialog traps focus, closes with Escape and respects motion preferences', () => {
-  const sheet = source('components/diary/QuickActionModal.jsx');
+  const quick = source('components/diary/QuickActionModal.jsx');
+  const sheet = source('components/ui/DiarySheetModal.jsx');
   const styles = source('index.css');
+  assert.match(quick, /DiarySheetModal/);
   assert.match(sheet, /aria-modal="true"/);
   assert.match(sheet, /event\.key !== 'Tab'/);
   assert.match(sheet, /event\.key === 'Escape'/);
-  assert.match(sheet, /returnFocus\?\.focus/);
+  assert.match(sheet, /prevFocus\?\.focus/);
   assert.match(styles, /prefers-reduced-motion/);
   assert.match(styles, /diary-sheet-enter/);
 });

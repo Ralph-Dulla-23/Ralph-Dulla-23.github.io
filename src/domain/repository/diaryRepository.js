@@ -1,4 +1,14 @@
-let defaultDoc, defaultSetDoc, defaultGetDoc, defaultDeleteDoc, defaultCollection, defaultOnSnapshot, defaultGetDocs;
+let defaultDoc,
+    defaultSetDoc,
+    defaultGetDoc,
+    defaultDeleteDoc,
+    defaultCollection,
+    defaultOnSnapshot,
+    defaultGetDocs,
+    defaultQuery,
+    defaultWhere,
+    defaultOrderBy,
+    defaultLimit;
 try {
     const firestore = await import('firebase/firestore');
     defaultDoc = firestore.doc;
@@ -8,6 +18,10 @@ try {
     defaultCollection = firestore.collection;
     defaultOnSnapshot = firestore.onSnapshot;
     defaultGetDocs = firestore.getDocs;
+    defaultQuery = firestore.query;
+    defaultWhere = firestore.where;
+    defaultOrderBy = firestore.orderBy;
+    defaultLimit = firestore.limit;
 } catch {
     // Allows running unit tests with mock firestoreOps when firebase package is not installed
 }
@@ -22,6 +36,89 @@ import {
 import { toPublicShelfItem, toPublicHighlight } from '../publicProjection.js';
 import { isValidId } from '../id.js';
 import { determineSyncState } from './syncStatus.js';
+
+const DELETED_IDS_STORAGE_KEY = 'diary_deleted_ids_v1';
+
+/**
+ * Safely reads tombstoned document IDs from localStorage when available.
+ * Safe in Node/SSR environments where localStorage is absent.
+ */
+export function readLocalDeletedIds() {
+    if (typeof localStorage === 'undefined') return new Set();
+    try {
+        const raw = localStorage.getItem(DELETED_IDS_STORAGE_KEY);
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch {
+        return new Set();
+    }
+}
+
+/**
+ * Filters out any session whose ID is present in the tombstoned deleted IDs set.
+ */
+export function filterDeletedSessions(sessions, deletedIds = readLocalDeletedIds()) {
+    if (!Array.isArray(sessions) || sessions.length === 0) return [];
+    if (!deletedIds || deletedIds.size === 0) return sessions;
+    return sessions.filter((s) => s && !deletedIds.has(String(s.id)));
+}
+
+/**
+ * Resolves a session's parent library item and safe navigation link.
+ * Never returns a clickable book/game detail URL when the parent item
+ * no longer exists in the user's current library.
+ */
+export function resolveSessionMediaLink(session, { bookMap, gameMap, libraryLoaded = true } = {}) {
+    if (!session) {
+        return {
+            mediaType: 'book',
+            mediaId: null,
+            item: null,
+            exists: false,
+            isOrphan: false,
+            title: 'Reading Session',
+            detailUrl: null,
+        };
+    }
+
+    const rawMediaId =
+        session.libraryItemId ??
+        session.itemId ??
+        session.mediaId ??
+        session.bookId ??
+        session.gameId ??
+        null;
+    const mediaId = rawMediaId != null && String(rawMediaId).trim() !== '' ? String(rawMediaId) : null;
+    const bookItem = mediaId && bookMap ? bookMap.get(mediaId) || null : null;
+    const gameItem = mediaId && gameMap ? gameMap.get(mediaId) || null : null;
+
+    const isBook = session.mediaType
+        ? session.mediaType === 'book'
+        : Boolean(
+              bookItem ||
+                  session.fromPage !== undefined ||
+                  session.startPage !== undefined ||
+                  session.pagesRead !== undefined
+          );
+    const mediaType = isBook ? 'book' : 'game';
+    const item = isBook ? bookItem : gameItem;
+    const exists = Boolean(item);
+    const isOrphan = Boolean(mediaId && libraryLoaded && !exists);
+    const title = item?.title || session.itemTitle || (isBook ? 'Reading Session' : 'Game Session');
+    const detailUrl =
+        mediaId && exists ? `/app/${isBook ? 'books' : 'games'}/${encodeURIComponent(mediaId)}` : null;
+
+    return {
+        mediaType,
+        mediaId,
+        item,
+        exists,
+        isOrphan,
+        title,
+        detailUrl,
+    };
+}
 
 /**
  * Creates the canonical v2 DiaryRepository bound to a verified owner UID.
@@ -46,6 +143,27 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
     const collectionFn = firestoreOps.collection || defaultCollection;
     const onSnapshotFn = firestoreOps.onSnapshot || defaultOnSnapshot;
     const getDocsFn = firestoreOps.getDocs || defaultGetDocs;
+    const hasMockCollection = Boolean(firestoreOps.store || firestoreOps.collection);
+    const queryFn = firestoreOps.query || (hasMockCollection ? null : defaultQuery);
+    const whereFn = firestoreOps.where || (hasMockCollection ? null : defaultWhere);
+    const orderByFn = firestoreOps.orderBy || (hasMockCollection ? null : defaultOrderBy);
+    const limitFn = firestoreOps.limit || (hasMockCollection ? null : defaultLimit);
+
+    const buildCollectionQuery = (colRef, filter = {}) => {
+        if (!queryFn) return colRef;
+        const constraints = [];
+        if (filter.orderBy && orderByFn) {
+            const [field, direction = 'desc'] = Array.isArray(filter.orderBy)
+                ? filter.orderBy
+                : [filter.orderBy, 'desc'];
+            if (field) constraints.push(orderByFn(field, direction));
+        }
+        const maxResults = Number(filter.limit);
+        if (maxResults > 0 && limitFn) {
+            constraints.push(limitFn(maxResults));
+        }
+        return constraints.length > 0 ? queryFn(colRef, ...constraints) : colRef;
+    };
 
     let currentSyncState = {
         isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -104,7 +222,8 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
          */
         observeLibraryItems(filter = {}, callback) {
             const colRef = collectionFn(db, 'users', trimmedUid, 'libraryItems');
-            return onSnapshotFn(colRef, (snapshot) => {
+            const target = buildCollectionQuery(colRef, filter);
+            return onSnapshotFn(target, (snapshot) => {
                 const hasPendingWrites = Boolean(snapshot.metadata?.hasPendingWrites);
                 const fromCache = Boolean(snapshot.metadata?.fromCache);
 
@@ -116,6 +235,10 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
                 }
                 if (filter.status) {
                     items = items.filter((i) => i.status === filter.status);
+                }
+                const maxResults = Number(filter.limit);
+                if (maxResults > 0 && !(queryFn && limitFn)) {
+                    items = items.slice(0, maxResults);
                 }
 
                 callback({
@@ -149,7 +272,14 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
             }
 
             const docRef = docFn(db, 'users', trimmedUid, 'sessions', session.id);
-            await setDocFn(docRef, session);
+            const writePromise = setDocFn(docRef, session);
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                writePromise.catch((err) => {
+                    console.warn('Offline canonical session write deferred:', err?.message || err);
+                });
+                return { success: true, id: session.id, queuedOffline: true };
+            }
+            await writePromise;
             return { success: true, id: session.id };
         },
 
@@ -158,15 +288,20 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
          */
         observeSessions(filter = {}, callback, onError) {
             const colRef = collectionFn(db, 'users', trimmedUid, 'sessions');
+            const target = buildCollectionQuery(colRef, filter);
             return onSnapshotFn(
-                colRef,
+                target,
                 (snapshot) => {
                     const hasPendingWrites = Boolean(snapshot.metadata?.hasPendingWrites);
                     const fromCache = Boolean(snapshot.metadata?.fromCache);
 
                     currentSyncState.hasPendingWrites = hasPendingWrites;
 
-                    let sessions = snapshot.docs.map((d) => (typeof d.data === 'function' ? d.data() : d));
+                    let sessions = snapshot.docs.map((d) => {
+                        const data = typeof d.data === 'function' ? d.data() : d;
+                        return data && !data.id && d.id ? { ...data, id: d.id } : data;
+                    });
+                    sessions = filterDeletedSessions(sessions);
                     if (filter.mediaType) {
                         sessions = sessions.filter((s) => s.mediaType === filter.mediaType);
                     }
@@ -174,6 +309,10 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
                         sessions = sessions.filter(
                             (s) => s.libraryItemId === filter.libraryItemId || s.itemId === filter.libraryItemId
                         );
+                    }
+                    const maxResults = Number(filter.limit);
+                    if (maxResults > 0 && !(queryFn && limitFn)) {
+                        sessions = sessions.slice(0, maxResults);
                     }
 
                     callback({
@@ -198,10 +337,18 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
                     .map(([, data]) => data);
             } else {
                 const colRef = collectionFn(db, 'users', trimmedUid, 'sessions');
-                const snap = await getDocsFn(colRef);
+                let target = colRef;
+                if (!firestoreOps.store && queryFn && whereFn) {
+                    const constraints = [whereFn('libraryItemId', '==', itemId)];
+                    if (limitFn) constraints.push(limitFn(250));
+                    target = queryFn(colRef, ...constraints);
+                }
+                const snap = await getDocsFn(target);
                 docs = snap.docs.map((d) => (typeof d.data === 'function' ? d.data() : d));
             }
-            return docs.filter((s) => s.libraryItemId === itemId || s.itemId === itemId);
+            return filterDeletedSessions(docs).filter(
+                (s) => s.libraryItemId === itemId || s.itemId === itemId
+            );
         },
 
         /**
@@ -210,7 +357,14 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
         async deleteSession(sessionId) {
             if (!isValidId(sessionId)) throw new Error('Invalid session ID.');
             const docRef = docFn(db, 'users', trimmedUid, 'sessions', sessionId);
-            await deleteDocFn(docRef);
+            const deletePromise = deleteDocFn(docRef);
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                deletePromise.catch((err) => {
+                    console.warn('Offline canonical session delete deferred:', err?.message || err);
+                });
+                return { success: true, id: sessionId, queuedOffline: true };
+            }
+            await deletePromise;
             return { success: true, id: sessionId };
         },
 
@@ -266,10 +420,15 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
          */
         observeJournalEntries(filter = {}, callback) {
             const colRef = collectionFn(db, 'users', trimmedUid, 'journalEntries');
-            return onSnapshotFn(colRef, (snapshot) => {
+            const target = buildCollectionQuery(colRef, filter);
+            return onSnapshotFn(target, (snapshot) => {
                 let entries = snapshot.docs.map((d) => (typeof d.data === 'function' ? d.data() : d));
                 if (filter.linkedMediaId) {
                     entries = entries.filter((e) => e.linkedMediaId === filter.linkedMediaId);
+                }
+                const maxResults = Number(filter.limit);
+                if (maxResults > 0 && !(queryFn && limitFn)) {
+                    entries = entries.slice(0, maxResults);
                 }
                 callback({
                     entries,

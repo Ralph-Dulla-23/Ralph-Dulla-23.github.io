@@ -24,7 +24,7 @@ export default function GenreFilter({ books, value, onChange }) {
             type="button"
             onClick={() => onChange(name)}
             aria-pressed={value === name}
-            className={`min-h-9 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 ${
+            className={`min-h-[44px] rounded-full border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 ${
                 value === name
                     ? 'bg-pink-500 text-white border-pink-500'
                     : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-pink-400'
@@ -43,10 +43,10 @@ export default function GenreFilter({ books, value, onChange }) {
                 </div>
                 <div className="flex items-center gap-2">
                     {value !== 'all' && (
-                        <button type="button" onClick={() => onChange('all')} className="text-xs text-pink-600 dark:text-pink-300 hover:underline">Clear filter</button>
+                        <button type="button" onClick={() => onChange('all')} className="min-h-[44px] px-2 text-xs text-pink-600 dark:text-pink-300 hover:underline">Clear filter</button>
                     )}
                     {genres.length > popular.length && (
-                        <button type="button" onClick={() => setExpanded((prev) => !prev)} aria-expanded={expanded} aria-controls="genre-filter-panel" className="inline-flex min-h-9 items-center gap-1 rounded-full border border-gray-200 dark:border-gray-700 px-3 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-gray-800">
+                        <button type="button" onClick={() => setExpanded((prev) => !prev)} aria-expanded={expanded} aria-controls="genre-filter-panel" className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-gray-200 dark:border-gray-700 px-3.5 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-gray-800 transition-colors">
                             {expanded ? 'Fewer genres' : 'All genres'} {expanded ? <BsChevronUp aria-hidden="true" /> : <BsChevronDown aria-hidden="true" />}
                         </button>
                     )}
@@ -61,7 +61,7 @@ export default function GenreFilter({ books, value, onChange }) {
                     <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3">
                         <BsSearch className="shrink-0 text-gray-400" aria-hidden="true" />
                         <input ref={searchRef} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search genres" aria-label="Search genres" className="w-full min-w-0 bg-transparent py-2.5 text-sm text-gray-900 dark:text-gray-100 outline-none" />
-                        {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear genre search"><BsX /></button>}
+                        {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear genre search" className="min-w-[44px] min-h-[44px] flex items-center justify-center"><BsX /></button>}
                     </div>
                     <div className="flex max-h-48 flex-wrap content-start gap-2 overflow-y-auto overscroll-contain pr-1" aria-label="Available book genres">
                         {matching.map(({ name, count }) => chip(name, count))}
