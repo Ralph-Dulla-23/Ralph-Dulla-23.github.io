@@ -1,9 +1,15 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import emailjs from '@emailjs/browser';
 import { useScrollAnimation } from '../hooks/useScrollAnimation';
+import { recordClientError } from '../lib/errorTelemetry';
+
+const EMAILJS_TIMEOUT_MS = 15_000;
+const SUBMIT_COOLDOWN_MS = 3_000;
 
 const Contact = () => {
     const form = useRef();
+    const lastSubmitAtRef = useRef(0);
+    const statusTimerRef = useRef(null);
     const [status, setStatus] = useState('');
     const animRef = useScrollAnimation();
 
@@ -12,21 +18,49 @@ const Contact = () => {
     const TEMPLATE_ID = 'template_srs8y0m';
     const PUBLIC_KEY = 'RGlEFfKwYyqIePQsJ';
 
-    const handleSubmit = (e) => {
+    useEffect(() => () => {
+        if (statusTimerRef.current) {
+            clearTimeout(statusTimerRef.current);
+        }
+    }, []);
+
+    const scheduleStatusReset = () => {
+        if (statusTimerRef.current) {
+            clearTimeout(statusTimerRef.current);
+        }
+        statusTimerRef.current = setTimeout(() => setStatus(''), 5000);
+    };
+
+    const handleSubmit = async (e) => {
         e.preventDefault();
+        const now = Date.now();
+        if (status === 'sending' || now - lastSubmitAtRef.current < SUBMIT_COOLDOWN_MS) {
+            return;
+        }
+        lastSubmitAtRef.current = now;
         setStatus('sending');
 
-        emailjs.sendForm(SERVICE_ID, TEMPLATE_ID, form.current, PUBLIC_KEY)
-            .then((result) => {
-                console.log(result.text);
-                setStatus('success');
-                e.target.reset();
-                setTimeout(() => setStatus(''), 5000);
-            }, (error) => {
-                console.log(error.text);
-                setStatus('error');
-                setTimeout(() => setStatus(''), 5000);
-            });
+        let timeoutId;
+        const timeoutPromise = new Promise((_, reject) => {
+            timeoutId = setTimeout(() => {
+                reject(new Error('Contact request timed out after 15 seconds.'));
+            }, EMAILJS_TIMEOUT_MS);
+        });
+
+        try {
+            await Promise.race([
+                emailjs.sendForm(SERVICE_ID, TEMPLATE_ID, form.current, PUBLIC_KEY),
+                timeoutPromise,
+            ]);
+            setStatus('success');
+            form.current?.reset();
+        } catch (error) {
+            recordClientError('contact.emailjs', error);
+            setStatus('error');
+        } finally {
+            clearTimeout(timeoutId);
+            scheduleStatusReset();
+        }
     };
 
     const isSending = status === 'sending';
@@ -48,7 +82,7 @@ const Contact = () => {
                         type="text"
                         name="name"
                         required
-                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary dark:focus:ring-gray-500/20 dark:focus:border-gray-500 transition-all placeholder:text-gray-400 dark:placeholder:text-gray-600 dark:text-gray-200"
+                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary dark:focus:ring-gray-500/20 dark:focus:border-gray-500 transition-colors placeholder:text-gray-400 dark:placeholder:text-gray-600 dark:text-gray-200"
                         placeholder="Name"
                     />
                 </div>
@@ -60,7 +94,7 @@ const Contact = () => {
                         type="email"
                         name="email"
                         required
-                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary dark:focus:ring-gray-500/20 dark:focus:border-gray-500 transition-all placeholder:text-gray-400 dark:placeholder:text-gray-600 dark:text-gray-200"
+                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary dark:focus:ring-gray-500/20 dark:focus:border-gray-500 transition-colors placeholder:text-gray-400 dark:placeholder:text-gray-600 dark:text-gray-200"
                         placeholder="Email"
                     />
                 </div>
@@ -72,7 +106,7 @@ const Contact = () => {
                         name="message"
                         rows="3"
                         required
-                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary dark:focus:ring-gray-500/20 dark:focus:border-gray-500 transition-all resize-none placeholder:text-gray-400 dark:placeholder:text-gray-600 dark:text-gray-200"
+                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-border dark:border-gray-800 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary dark:focus:ring-gray-500/20 dark:focus:border-gray-500 transition-colors resize-none placeholder:text-gray-400 dark:placeholder:text-gray-600 dark:text-gray-200"
                         placeholder="Message"
                     ></textarea>
                 </div>
@@ -80,7 +114,7 @@ const Contact = () => {
                 <button
                     type="submit"
                     disabled={isSending}
-                    className="w-full px-4 py-2.5 bg-primary dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded-md hover:bg-black/80 dark:hover:bg-gray-200 transition-all disabled:opacity-70 disabled:cursor-not-allowed mt-2 cursor-pointer flex items-center justify-center gap-2"
+                    className="w-full min-h-[44px] px-4 py-2.5 bg-primary dark:bg-gray-100 text-white dark:text-gray-900 text-sm font-medium rounded-md hover:bg-black/80 dark:hover:bg-gray-200 transition-colors disabled:opacity-70 disabled:cursor-not-allowed mt-2 cursor-pointer flex items-center justify-center gap-2"
                 >
                     {isSending && (
                         <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">

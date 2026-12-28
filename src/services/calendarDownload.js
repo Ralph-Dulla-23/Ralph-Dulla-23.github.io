@@ -17,6 +17,8 @@ const blobToBase64 = (blob) => new Promise((resolve, reject) => {
  */
 export async function saveCalendarPng(blob, name, destination = 'downloads') {
   if (!(blob instanceof Blob) || blob.size === 0) throw new Error('Calendar image is empty');
+  const resolvedDest =
+    typeof destination === 'string' ? destination : destination?.destination || 'downloads';
   const fileName = name.replace(/[^a-zA-Z0-9_.-]/g, '_');
 
   if (Capacitor.isNativePlatform()) {
@@ -31,9 +33,9 @@ export async function saveCalendarPng(blob, name, destination = 'downloads') {
     const data = await blobToBase64(blob);
     // New Android native MediaStore plugin puts an actual PNG in Downloads or
     // Gallery. No broad storage permission is needed on Android 10+.
-    if (Capacitor.getPlatform() === 'android' && destination !== 'share') {
+    if (Capacitor.getPlatform() === 'android' && resolvedDest !== 'share') {
       try {
-        const result = await DiaryMediaStore.savePng({ data, fileName, destination });
+        const result = await DiaryMediaStore.savePng({ data, fileName, destination: resolvedDest });
         return { method: 'media-store', message: `Saved PNG to ${result.destination}.` };
       } catch (error) {
         console.warn('Direct MediaStore save unavailable; using share fallback:', error);
@@ -41,7 +43,7 @@ export async function saveCalendarPng(blob, name, destination = 'downloads') {
     }
     // Android 11+ can write app-created files into public Documents. Try a real
     // persistent download first; not all OS versions/storage policies permit it.
-    if (Capacitor.getPlatform() === 'android' && destination === 'downloads') {
+    if (Capacitor.getPlatform() === 'android' && resolvedDest === 'downloads') {
       try {
         const documentsPath = `MyDiary/${fileName}`;
         await Filesystem.writeFile({ path: documentsPath, data, directory: Directory.Documents, recursive: true });

@@ -3,7 +3,8 @@ import PropTypes from 'prop-types';
 
 /**
  * A typewriter effect component that cycles through an array of labels.
- * 
+ * Respects prefers-reduced-motion and pauses when the document tab is hidden.
+ *
  * @component
  * @param {Object} props
  * @param {string[]} props.labels - Array of strings to cycle through
@@ -16,10 +17,38 @@ const Typewriter = ({ labels, typeSpeed = 100, backSpeed = 50, delay = 2000 }) =
     const [labelIndex, setLabelIndex] = useState(0);
     const [isDeleting, setIsDeleting] = useState(false);
     const [isPaused, setIsPaused] = useState(false);
+    const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    );
+    const [isHidden, setIsHidden] = useState(() =>
+        typeof document !== 'undefined' ? document.hidden : false
+    );
 
     useEffect(() => {
-        const currentLabel = labels[labelIndex];
-        
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+            return undefined;
+        }
+        const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const handleChange = () => setPrefersReducedMotion(mediaQuery.matches);
+        mediaQuery.addEventListener?.('change', handleChange);
+        return () => mediaQuery.removeEventListener?.('change', handleChange);
+    }, []);
+
+    useEffect(() => {
+        if (typeof document === 'undefined') return undefined;
+        const handleVisibility = () => setIsHidden(document.hidden);
+        document.addEventListener('visibilitychange', handleVisibility);
+        return () => document.removeEventListener('visibilitychange', handleVisibility);
+    }, []);
+
+    useEffect(() => {
+        if (prefersReducedMotion || isHidden || !Array.isArray(labels) || labels.length === 0) {
+            return undefined;
+        }
+
+        const currentLabel = labels[labelIndex] || '';
+
         // Determine the speed based on current action
         let speed = isDeleting ? backSpeed : typeSpeed;
         if (isPaused) speed = delay;
@@ -51,7 +80,11 @@ const Typewriter = ({ labels, typeSpeed = 100, backSpeed = 50, delay = 2000 }) =
 
         const timeout = setTimeout(handleTick, speed);
         return () => clearTimeout(timeout);
-    }, [displayText, isDeleting, isPaused, labelIndex, labels, typeSpeed, backSpeed, delay]);
+    }, [displayText, isDeleting, isPaused, labelIndex, labels, typeSpeed, backSpeed, delay, prefersReducedMotion, isHidden]);
+
+    if (prefersReducedMotion) {
+        return <span className="inline-flex items-center">{labels?.[0] || ''}</span>;
+    }
 
     return (
         <span className="inline-flex items-center">

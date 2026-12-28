@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** A baseline for the current edit session, updated only when the dialog opens. */
-export function useEditorDraftGuard(isOpen, signature, closeEditor) {
+/** A baseline for the current edit session, captured once open and hydrated (ready). */
+export function useEditorDraftGuard(isOpen, signature, closeEditor, ready = true) {
   const baseline = useRef(null);
-  const wasOpen = useRef(false);
+  const captured = useRef(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
 
@@ -15,13 +15,14 @@ export function useEditorDraftGuard(isOpen, signature, closeEditor) {
   }
 
   useEffect(() => {
-    if (isOpen && !wasOpen.current) {
-      baseline.current = signature;
-    } else if (!isOpen) {
+    if (!isOpen) {
       baseline.current = null;
+      captured.current = false;
+    } else if (ready && !captured.current) {
+      baseline.current = signature;
+      captured.current = true;
     }
-    wasOpen.current = isOpen;
-  }, [isOpen, signature]);
+  }, [isOpen, ready, signature]);
 
   const requestClose = useCallback(() => {
     if (baseline.current !== null && signature !== baseline.current) {

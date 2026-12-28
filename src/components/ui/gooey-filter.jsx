@@ -1,9 +1,11 @@
+import PropTypes from 'prop-types';
+
 const GooeyFilter = ({
   id = "goo-filter",
   strength = 4, // Reduced from 10 for performance
 }) => {
   return (
-    <svg className="hidden absolute">
+    <svg className="sr-only pointer-events-none" aria-hidden="true">
       <defs>
         <filter id={id} colorInterpolationFilters="sRGB">
           <feGaussianBlur
@@ -23,5 +25,10 @@ const GooeyFilter = ({
     </svg>
   )
 }
+
+GooeyFilter.propTypes = {
+  id: PropTypes.string,
+  strength: PropTypes.number,
+};
 
 export { GooeyFilter }

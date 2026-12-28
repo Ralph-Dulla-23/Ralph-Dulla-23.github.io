@@ -29,19 +29,68 @@ const imageWithin = (ctx, img, x, y, width, height, radius = 8) => {
   ctx.drawImage(img, x + (width - w) / 2, y + (height - h) / 2, w, h);
   ctx.restore();
 };
+const CLOTH_PALETTE = [
+  { bg: '#A9492F', ink: '#FFF6E8' },
+  { bg: '#3F6B5B', ink: '#FFF6E8' },
+  { bg: '#D9A441', ink: '#221710' },
+  { bg: '#7A2E3A', ink: '#FFF6E8' },
+  { bg: '#2F4858', ink: '#FFF6E8' },
+  { bg: '#5B4B8A', ink: '#FFF6E8' },
+  { bg: '#24505C', ink: '#FFF6E8' },
+  { bg: '#8C4F27', ink: '#FFF6E8' },
+];
+const hashTitle = (str = '') => {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+};
+const drawClothCoverFallback = (ctx, x, y, width, height, entry) => {
+  const title = String(entry?.itemTitle || (entry?.mediaType === 'game' ? 'Game' : 'Book')).trim();
+  const swatch = entry?.mediaType === 'game'
+    ? { bg: '#2B5956', ink: '#E9FAF6' }
+    : CLOTH_PALETTE[hashTitle(title) % CLOTH_PALETTE.length];
+  ctx.save();
+  roundedRect(ctx, x, y, width, height, 5, swatch.bg);
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 5);
+  ctx.clip();
+  const spineW = Math.max(2, Math.round(width * 0.1));
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(x, y, spineW, height);
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(x + spineW, y, 1.5, height);
+  ctx.fillStyle = swatch.ink;
+  ctx.globalAlpha = 0.35;
+  ctx.fillRect(x + 6, y + 6, Math.max(4, width - 10), 1);
+  ctx.fillRect(x + 6, y + height - 7, Math.max(4, width - 10), 1);
+  ctx.globalAlpha = 0.94;
+  const words = title.split(/\s+/).filter(Boolean);
+  const initials = words.slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'BK';
+  const label = width < 40 ? initials : title.slice(0, 11);
+  ctx.fillStyle = swatch.ink;
+  ctx.textAlign = 'center';
+  ctx.font = `700 ${width < 40 ? 11 : 10}px Georgia, serif`;
+  ctx.fillText(label, x + width / 2 + 1, y + height / 2 + 4, Math.max(10, width - 10));
+  ctx.restore();
+};
 const fetchCover = async (src) => {
-  if (!src || typeof src !== 'string' || !/^https:\/\//i.test(src) && !src.startsWith('data:image/')) return null;
+  if (!src || typeof src !== 'string' || !/^(\/|\.\/|https:\/\/|data:image\/)/i.test(src)) return null;
   try {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.referrerPolicy = 'no-referrer';
+    if (!src.startsWith('data:image/')) {
+      img.crossOrigin = 'anonymous';
+      img.referrerPolicy = 'no-referrer';
+    }
     img.src = src;
     await Promise.race([img.decode(), new Promise((_, reject) => setTimeout(() => reject(new Error('Cover timeout')), 2800))]);
     return img;
   } catch {
     // A native allowlisted cache can read certain cross-origin cover hosts that
     // Android WebView canvas cannot. Images are stored only on this device.
-    if (Capacitor.getPlatform() !== 'android' || !Capacitor.isNativePlatform()) return null;
+    if (!/^https:\/\//i.test(src) || !Capacitor?.isNativePlatform?.() || Capacitor?.getPlatform?.() !== 'android') return null;
     try {
       const result = await PrivateCoverCache.getCover({ url: src });
       if (!result.dataUrl) return null;
@@ -147,8 +196,8 @@ export async function renderCalendarPng({year, month, sessionsByDate, ratio = '4
     ctx.fillText(String(day), x + 11, y + 30);
     const seen = new Set();
     const covers = sessions.filter(s => {
-      const k = String(s.itemId || s.itemTitle || s.itemCover);
-      if (!s.itemCover || seen.has(k)) return false;
+      const k = String(s.itemId || s.itemTitle || s.itemCover || '');
+      if (!k || seen.has(k)) return false;
       seen.add(k); return true;
     }).slice(0,2);
     const coverY = y + 40, coverH = Math.max(25, cellH - 52);
@@ -156,9 +205,9 @@ export async function renderCalendarPng({year, month, sessionsByDate, ratio = '4
     covers.forEach((entry, i) => {
       const cx = x + 9 + i * (coverW + 5);
       const ch = Math.min(coverH, coverW * 1.53);
-      const img = images.get(entry.itemCover);
+      const img = entry.itemCover ? images.get(entry.itemCover) : null;
       if (img) imageWithin(ctx, img, cx, coverY, coverW, ch, 6);
-      else { roundedRect(ctx,cx,coverY,coverW,ch,5,photo?'rgba(255,255,255,.16)':(light?'#e4e7ee':'#52617f')); }
+      else drawClothCoverFallback(ctx, cx, coverY, coverW, ch, entry);
     });
     if (sessions.length > 1) { ctx.fillStyle = accent; ctx.font = '700 17px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillText(`${sessions.length}×`, x + cellW - 7, y + cellH - 8); }
   });

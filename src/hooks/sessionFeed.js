@@ -5,7 +5,7 @@ import { reportFirestoreError } from '../lib/permissionDiagnostics.js';
 // The warm cache avoids tearing down and re-fetching the same session collection on
 // every route transition. It contains *private* data and must be cleared on sign-out.
 const feeds = new Map();
-const WARM_MS = 12_000;
+const WARM_MS = 90_000;
 const INITIAL = Object.freeze({
     sessions: Object.freeze([]),
     loading: false,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import PropTypes from 'prop-types';
 import { Link, useSearchParams } from 'react-router-dom';
 import Lenis from 'lenis';
@@ -9,21 +9,14 @@ import { OWNER_UID, isFirebaseConfigured } from '../lib/config';
 import fallbackBooks from '../data/books';
 import { useScrollAnimation } from '../hooks/useScrollAnimation';
 import { useAuth } from '../context/AuthContext';
-import {
-    ResponsiveContainer,
-    BarChart,
-    Bar,
-    XAxis,
-    YAxis,
-    Tooltip,
-    Cell,
-    CartesianGrid,
-} from 'recharts';
+import { recordClientError } from '../lib/errorTelemetry';
+import { hasImageFailed, markImageFailed } from '../lib/imageCache';
+import { resolveBookRealCover } from '../components/library/realCoversRegistry';
+import { normalizeOpenLibraryCoverUrl } from '../components/library/bookSpinePalette';
 
 import { Icons } from '../components/library/Icons';
 import BookCard from '../components/library/BookCard';
 import { StatCard, ProgressRing } from '../components/library/Stats';
-import BookModal from '../components/library/BookModal';
 import SteamShowcaseCard from '../components/steam/SteamShowcaseCard';
 import { loadSteamStats, getUnifiedGames } from '../lib/steam';
 import {
@@ -38,11 +31,12 @@ import {
     BsClock,
     BsCalendarCheck,
     BsLaptop,
-    BsArrowRight,
-    BsBarChart,
     BsSteam,
     BsBoxArrowUpRight,
 } from 'react-icons/bs';
+
+const BookModal = lazy(() => import('../components/library/BookModal'));
+const PublicGamesAnalytics = lazy(() => import('../components/library/PublicGamesAnalytics'));
 
 const BOOK_CATEGORIES = [
     {
@@ -103,42 +97,178 @@ const SINGLE_FILTER_META = {
     },
 };
 
-const getRatingColor = (score) => {
-    if (score >= 9) return '#10b981';
-    if (score >= 8) return '#8b5cf6';
-    if (score >= 7) return '#3b82f6';
-    if (score >= 6) return '#f59e0b';
-    return '#ef4444';
-};
+const FavoriteBookCard = ({ book, onOpen }) => {
+    const [imageError, setImageError] = useState(false);
+    const curatedCover = resolveBookRealCover(book);
+    const rawCover = curatedCover || book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : '');
+    const coverSrc = curatedCover || normalizeOpenLibraryCoverUrl(rawCover);
 
-const CustomChartTooltip = ({ active, payload, label, darkMode, suffix = 'games' }) => {
-    if (active && payload && payload.length) {
-        const val = payload[0].value;
-        return (
-            <div
-                className={`px-3 py-1.5 rounded-lg text-xs shadow-lg border backdrop-blur-md ${
-                    darkMode
-                        ? 'bg-gray-900/95 border-gray-700 text-gray-100'
-                        : 'bg-white/95 border-gray-200 text-gray-800'
-                }`}
-            >
-                <p className="font-semibold">{label}</p>
-                <p className="text-[11px] text-secondary dark:text-gray-400 mt-0.5">
-                    <span className="font-bold text-primary dark:text-gray-100">{val}</span>{' '}
-                    {val === 1 ? suffix.replace(/s$/, '') : suffix}
-                </p>
-            </div>
-        );
+    const [prevCoverSrc, setPrevCoverSrc] = useState(coverSrc);
+    if (prevCoverSrc !== coverSrc) {
+        setPrevCoverSrc(coverSrc);
+        setImageError(false);
     }
-    return null;
+
+    const showCover = Boolean(coverSrc) && !imageError && !hasImageFailed(coverSrc);
+
+    const handleTrigger = (e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        onOpen(book, {
+            x: Math.round(rect.left + rect.width / 2),
+            y: Math.round(rect.top + rect.height / 2),
+            width: rect.width,
+            height: rect.height,
+        });
+    };
+
+    return (
+        <div
+            role="button"
+            tabIndex={0}
+            aria-label={`View details for ${book.title} by ${book.author}`}
+            onClick={handleTrigger}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleTrigger(e);
+                }
+            }}
+            className="flex-shrink-0 w-36 cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-xl"
+        >
+            <div className="relative aspect-[2/3] rounded-xl overflow-hidden mb-2 bg-gray-100 dark:bg-gray-800 shadow-sm">
+                {showCover ? (
+                    <img
+                        src={coverSrc}
+                        alt={book.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 motion-reduce:transition-none"
+                        loading="lazy"
+                        onError={() => {
+                            markImageFailed(coverSrc);
+                            setImageError(true);
+                        }}
+                        onLoad={(e) => {
+                            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                markImageFailed(coverSrc);
+                                setImageError(true);
+                            }
+                        }}
+                    />
+                ) : (
+                    <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-secondary dark:text-gray-400 font-medium">
+                        {book.title}
+                    </div>
+                )}
+                <span className="absolute top-2 right-2 text-pink-500 drop-shadow-sm">{Icons.heart('w-4 h-4')}</span>
+            </div>
+            <p className="text-xs font-semibold text-primary dark:text-gray-200 truncate">{book.title}</p>
+            <p className="text-[11px] text-secondary dark:text-gray-400 truncate">{book.author}</p>
+        </div>
+    );
 };
 
-CustomChartTooltip.propTypes = {
-    active: PropTypes.bool,
-    payload: PropTypes.array,
-    label: PropTypes.any,
-    darkMode: PropTypes.bool,
-    suffix: PropTypes.string,
+FavoriteBookCard.propTypes = {
+    book: PropTypes.object.isRequired,
+    onOpen: PropTypes.func.isRequired,
+};
+
+const PublicGameCard = ({ game }) => {
+    const [imageError, setImageError] = useState(false);
+    const coverSrc = game.cover || (game.steamAppId ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${game.steamAppId}/header.jpg` : '');
+
+    const [prevCoverSrc, setPrevCoverSrc] = useState(coverSrc);
+    if (prevCoverSrc !== coverSrc) {
+        setPrevCoverSrc(coverSrc);
+        setImageError(false);
+    }
+
+    const showCover = Boolean(coverSrc) && !imageError && !hasImageFailed(coverSrc);
+
+    return (
+        <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden shadow-sm hover:-translate-y-1 transition-transform duration-300 motion-reduce:transition-none group">
+            <div className="relative w-full aspect-[16/10] bg-gray-100 dark:bg-gray-800 overflow-hidden">
+                {showCover ? (
+                    <img
+                        src={coverSrc}
+                        alt={game.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 motion-reduce:transition-none"
+                        loading="lazy"
+                        onError={() => {
+                            markImageFailed(coverSrc);
+                            setImageError(true);
+                        }}
+                        onLoad={(e) => {
+                            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                markImageFailed(coverSrc);
+                                setImageError(true);
+                            }
+                        }}
+                    />
+                ) : (
+                    <div className="w-full h-full flex items-center justify-center p-3 text-center">
+                        <BsController className="w-8 h-8 text-secondary dark:text-gray-600" />
+                    </div>
+                )}
+
+                {game.rating && (
+                    <span className="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/80 text-amber-300 flex items-center gap-1">
+                        <BsStarFill className="w-2.5 h-2.5" />
+                        {game.rating}/10
+                    </span>
+                )}
+
+                {(game.platform || game.isSteam) && (
+                    <div className="absolute bottom-2 left-2 flex items-center gap-1 flex-wrap">
+                        {game.platform && game.platform !== 'Steam' && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/95 dark:bg-gray-900/95 text-primary dark:text-gray-100 shadow-xs">
+                                {game.platform}
+                            </span>
+                        )}
+                        {game.isSteam && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#171a21]/95 text-blue-200 border border-blue-500/30 shadow-xs inline-flex items-center gap-1">
+                                <BsSteam className="w-2.5 h-2.5 text-blue-400" />
+                                Steam
+                            </span>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            <div className="p-3">
+                <h4 className="font-semibold text-xs text-primary dark:text-gray-100 truncate">
+                    {game.title}
+                </h4>
+                <div className="flex items-center justify-between text-[11px] text-secondary dark:text-gray-400 mt-1">
+                    <span className="flex items-center gap-1">
+                        <BsClock className="w-3 h-3" />
+                        {game.hoursPlayed || 0} hrs
+                    </span>
+                    {!game.finishedOn && game.storeUrl && (
+                        <a
+                            href={game.storeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-0.5 text-[10px] font-medium"
+                            title="Steam Store Page"
+                        >
+                            <span>Store</span>
+                            <BsBoxArrowUpRight className="w-2 h-2" />
+                        </a>
+                    )}
+                    {game.finishedOn && (
+                        <span className="flex items-center gap-1">
+                            <BsCalendarCheck className="w-3 h-3" />
+                            {game.finishedOn.slice(0, 4)}
+                        </span>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+PublicGameCard.propTypes = {
+    game: PropTypes.object.isRequired,
 };
 
 /**
@@ -170,7 +300,7 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
     const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
     const showDiaryButton = isOwner || isNative;
 
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const tabParam = searchParams.get('tab');
     const resolvedTab = tabParam === 'games' || tabParam === 'books' ? tabParam : null;
     const [userTab, setUserTab] = useState(initialTab);
@@ -180,7 +310,14 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
         setUserTab(initialTab);
     }
     const activeTab = resolvedTab || userTab;
-    const setActiveTab = setUserTab;
+    const setActiveTab = (nextTab) => {
+        setUserTab(nextTab);
+        if (searchParams.has('tab')) {
+            const next = new URLSearchParams(searchParams);
+            next.set('tab', nextTab);
+            setSearchParams(next, { replace: true });
+        }
+    };
     const [books, setBooks] = useState([]);
     const [games, setGames] = useState([]);
     const [steamData, setSteamData] = useState(null);
@@ -218,9 +355,9 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
     const footerRef = useScrollAnimation();
     const gameStatsRef = useScrollAnimation();
 
-    // Notify window and Lenis when active tab toggles to recalculate heights and trigger intersection observations
+    // Ask Lenis to recalculate scroll height when active tab toggles without firing a synthetic global resize event
     useEffect(() => {
-        window.dispatchEvent(new Event('resize'));
+        lenisRef.current?.resize?.();
     }, [activeTab]);
 
     // Subscribe to public shelf for books and games
@@ -233,6 +370,7 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
             setGamesLoading(false);
             setShelfError(null);
         }, (error) => {
+            recordClientError('libraryPage.observePublicShelf', error);
             if (!isFirebaseConfigured()) {
                 setBooks(fallbackBooks);
                 setShelfError(null);
@@ -331,93 +469,6 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
         return g.platform === platformFilter;
     });
 
-    // Recharts colors
-    const axisColor = darkMode ? '#374151' : '#e5e7eb';
-    const textColor = darkMode ? '#9ca3af' : '#6b7280';
-    const gridColor = darkMode ? '#1f2937' : '#f3f4f6';
-
-    // Games rating distribution (1 to 10 scale)
-    const ratingDistribution = useMemo(() => {
-        const rated = games.filter(g => Number(g.rating) > 0);
-        if (rated.length === 0) return [];
-
-        const bucketCounts = {};
-        for (let r = 1; r <= 10; r++) {
-            bucketCounts[r] = 0;
-        }
-
-        rated.forEach(g => {
-            const val = Math.round(Number(g.rating));
-            if (val >= 1 && val <= 10) {
-                bucketCounts[val] = (bucketCounts[val] || 0) + 1;
-            }
-        });
-
-        const nonZeroRatings = Object.entries(bucketCounts)
-            .filter(([, count]) => count > 0)
-            .map(([r]) => Number(r));
-
-        const minR = nonZeroRatings.length > 0 ? Math.max(1, Math.min(...nonZeroRatings) - 1) : 1;
-        const maxR = 10;
-
-        const data = [];
-        for (let r = minR; r <= maxR; r++) {
-            data.push({
-                rating: `${r}/10`,
-                rawRating: r,
-                count: bucketCounts[r] || 0,
-            });
-        }
-        return data;
-    }, [games]);
-
-    // Finished games by year
-    const finishedByYear = useMemo(() => {
-        const yearMap = {};
-        games.forEach(g => {
-            const dateStr = g.finishedOn || '';
-            const year = dateStr.slice(0, 4);
-            if (year && !isNaN(year) && year.length === 4) {
-                yearMap[year] = (yearMap[year] || 0) + 1;
-            }
-        });
-
-        return Object.entries(yearMap)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([year, count]) => ({
-                year,
-                count,
-            }));
-    }, [games]);
-
-    // Top genres distribution
-    const topGameGenres = useMemo(() => {
-        const genreMap = {};
-        games.forEach(g => {
-            const list = Array.isArray(g.genres)
-                ? g.genres
-                : typeof g.genre === 'string'
-                    ? g.genre.split(',').map(s => s.trim())
-                    : [];
-            list.forEach(genre => {
-                if (genre && typeof genre === 'string') {
-                    const clean = genre.trim();
-                    if (clean) {
-                        genreMap[clean] = (genreMap[clean] || 0) + 1;
-                    }
-                }
-            });
-        });
-
-        return Object.entries(genreMap)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 7)
-            .map(([genre, count]) => ({
-                genre,
-                count,
-            }));
-    }, [games]);
-
     return (
         <div className={`min-h-screen transition-colors ${darkMode ? 'dark bg-gray-950 text-gray-100' : 'bg-background text-primary'}`}>
             {shelfError && (
@@ -438,7 +489,7 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                         {showDiaryButton && (
                             <Link
                                 to="/app/home"
-                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 dark:bg-gray-800 text-primary dark:text-gray-200 hover:bg-primary hover:text-white dark:hover:bg-gray-700 text-xs font-semibold transition-all border border-primary/20 dark:border-gray-700"
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 dark:bg-gray-800 text-primary dark:text-gray-200 hover:bg-primary hover:text-white dark:hover:bg-gray-700 text-xs font-semibold transition-colors border border-primary/20 dark:border-gray-700"
                             >
                                 <BsController className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                                 <span>Back to Diary</span>
@@ -446,8 +497,9 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                         )}
                     </div>
                     <button
+                        type="button"
                         onClick={() => setDarkMode(!darkMode)}
-                        className="p-2 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-yellow-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] p-2.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-yellow-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors cursor-pointer flex items-center justify-center"
                         aria-label="Toggle Dark Mode"
                     >
                         {darkMode ? (
@@ -479,8 +531,9 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                     {/* Tab Switcher */}
                     <div className="flex p-1 bg-gray-100 dark:bg-gray-800 rounded-2xl w-fit">
                         <button
+                            type="button"
                             onClick={() => setActiveTab('books')}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                            className={`flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                                 activeTab === 'books'
                                     ? 'bg-white dark:bg-gray-900 text-primary dark:text-gray-100 shadow-sm'
                                     : 'text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-200'
@@ -490,8 +543,9 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                             Bookshelf ({books.length})
                         </button>
                         <button
+                            type="button"
                             onClick={() => setActiveTab('games')}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                            className={`flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                                 activeTab === 'games'
                                     ? 'bg-white dark:bg-gray-900 text-primary dark:text-gray-100 shadow-sm'
                                     : 'text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-200'
@@ -538,8 +592,8 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                                             </div>
                                             <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                                                 <div
-                                                    className="h-full bg-pink-500 rounded-full transition-all duration-700"
-                                                    style={{ width: `${(count / maxAuthorCount) * 100}%` }}
+                                                    className="h-full w-full origin-left bg-pink-500 rounded-full transition-transform duration-700 motion-reduce:transition-none"
+                                                    style={{ transform: `scaleX(${Math.min(1, count / maxAuthorCount)})` }}
                                                 />
                                             </div>
                                         </div>
@@ -557,33 +611,7 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                                 </h3>
                                 <div className="flex gap-4 overflow-x-auto pb-4 scroll-smooth">
                                     {favorites.map((b, i) => (
-                                        <div
-                                            key={b.id || i}
-                                            onClick={(e) => {
-                                                const rect = e.currentTarget.getBoundingClientRect();
-                                                const origin = {
-                                                    x: Math.round(rect.left + rect.width / 2),
-                                                    y: Math.round(rect.top + rect.height / 2),
-                                                    width: rect.width,
-                                                    height: rect.height,
-                                                };
-                                                handleOpenBook(b, origin);
-                                            }}
-                                            className="flex-shrink-0 w-36 cursor-pointer group"
-                                        >
-                                            <div className="relative aspect-[2/3] rounded-xl overflow-hidden mb-2 bg-gray-100 dark:bg-gray-800 shadow-sm group-hover:shadow-md transition-shadow">
-                                                {b.cover ? (
-                                                    <img src={b.cover} alt={b.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                                ) : b.coverId ? (
-                                                    <img src={`https://covers.openlibrary.org/b/id/${b.coverId}-L.jpg`} alt={b.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                                                ) : (
-                                                    <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-secondary">{b.title}</div>
-                                                )}
-                                                <span className="absolute top-2 right-2 text-pink-500 drop-shadow-sm">{Icons.heart('w-4 h-4')}</span>
-                                            </div>
-                                            <p className="text-xs font-semibold text-primary dark:text-gray-200 truncate">{b.title}</p>
-                                            <p className="text-[11px] text-secondary dark:text-gray-400 truncate">{b.author}</p>
-                                        </div>
+                                        <FavoriteBookCard key={b.id || i} book={b} onOpen={handleOpenBook} />
                                     ))}
                                 </div>
                             </section>
@@ -622,8 +650,9 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                                 ].map((f) => (
                                     <button
                                         key={f.key}
+                                        type="button"
                                         onClick={() => setFilter(f.key)}
-                                        className={`text-xs px-3.5 py-1.5 rounded-full border font-medium transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                                        className={`min-h-[44px] text-xs px-3.5 py-2 rounded-full border font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                                             filter === f.key
                                                 ? 'bg-primary text-white border-primary dark:bg-gray-100 dark:text-gray-900 dark:border-gray-100'
                                                 : 'bg-white dark:bg-gray-900 text-secondary dark:text-gray-400 border-gray-200 dark:border-gray-700 hover:border-gray-400 dark:hover:border-gray-500'
@@ -724,188 +753,26 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                         {/* Steam Live Profile & Activity */}
                         <SteamShowcaseCard className="mb-10" onFilterSteam={() => setPlatformFilter('Steam')} />
 
-                        {/* Gaming Analytics & Visualizations */}
-                        <section className="mb-10 space-y-6">
-                            <div className="flex items-center gap-2">
-                                <BsBarChart className="w-4 h-4 text-purple-500" />
-                                <h3 className="text-sm font-display font-semibold text-primary dark:text-gray-100 uppercase tracking-wider">
-                                    Gaming Analytics
-                                </h3>
-                            </div>
-
-                            {/* Top Charts Row: Rating Distribution & Finished Games by Year */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                {/* Rating Distribution */}
-                                <div className="bg-white dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm flex flex-col justify-between">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <div className="flex items-center gap-2">
-                                            <BsStarFill className="w-3.5 h-3.5 text-amber-400" />
-                                            <h4 className="text-xs font-display font-semibold text-primary dark:text-gray-100 uppercase tracking-wider">
-                                                Rating Distribution
-                                            </h4>
-                                        </div>
-                                        <span className="text-[11px] text-secondary dark:text-gray-400">
-                                            {ratedGames.length} rated
-                                        </span>
+                        {/* Gaming Analytics & Visualizations (lazy-loaded only when Games tab is active) */}
+                        {activeTab === 'games' && (
+                            <Suspense
+                                fallback={
+                                    <div className="mb-10 rounded-2xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 text-center text-xs text-secondary dark:text-gray-400">
+                                        Loading gaming analytics...
                                     </div>
-
-                                    {ratingDistribution.length === 0 || games.length === 0 ? (
-                                        <div className="h-56 flex flex-col items-center justify-center text-secondary dark:text-gray-500 text-xs">
-                                            <BsStarFill className="w-6 h-6 mb-2 opacity-30 text-amber-400" />
-                                            No rating data logged yet
-                                        </div>
-                                    ) : (
-                                        <div className="w-full h-56 min-h-[220px]">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <BarChart
-                                                    data={ratingDistribution}
-                                                    margin={{ top: 10, right: 10, left: -25, bottom: 0 }}
-                                                >
-                                                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                                                    <XAxis
-                                                        dataKey="rating"
-                                                        stroke={textColor}
-                                                        fontSize={11}
-                                                        tickLine={false}
-                                                        axisLine={{ stroke: axisColor }}
-                                                    />
-                                                    <YAxis
-                                                        stroke={textColor}
-                                                        fontSize={11}
-                                                        tickLine={false}
-                                                        axisLine={{ stroke: axisColor }}
-                                                        allowDecimals={false}
-                                                    />
-                                                    <Tooltip content={<CustomChartTooltip darkMode={darkMode} suffix="games" />} />
-                                                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                                                        {ratingDistribution.map((entry) => (
-                                                            <Cell
-                                                                key={`cell-rating-${entry.rawRating}`}
-                                                                fill={getRatingColor(entry.rawRating)}
-                                                            />
-                                                        ))}
-                                                    </Bar>
-                                                </BarChart>
-                                            </ResponsiveContainer>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Finished Games by Year */}
-                                <div className="bg-white dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm flex flex-col justify-between">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <div className="flex items-center gap-2">
-                                            <BsCalendarCheck className="w-3.5 h-3.5 text-purple-500" />
-                                            <h4 className="text-xs font-display font-semibold text-primary dark:text-gray-100 uppercase tracking-wider">
-                                                Finished by Year
-                                            </h4>
-                                        </div>
-                                        <span className="text-[11px] text-secondary dark:text-gray-400">
-                                            {finishedGames.length} finished
-                                        </span>
-                                    </div>
-
-                                    {finishedByYear.length === 0 || games.length === 0 ? (
-                                        <div className="h-56 flex flex-col items-center justify-center text-secondary dark:text-gray-500 text-xs">
-                                            <BsCalendarCheck className="w-6 h-6 mb-2 opacity-30 text-purple-400" />
-                                            No finish dates recorded yet
-                                        </div>
-                                    ) : (
-                                        <div className="w-full h-56 min-h-[220px]">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <BarChart
-                                                    data={finishedByYear}
-                                                    margin={{ top: 10, right: 10, left: -25, bottom: 0 }}
-                                                >
-                                                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                                                    <XAxis
-                                                        dataKey="year"
-                                                        stroke={textColor}
-                                                        fontSize={11}
-                                                        tickLine={false}
-                                                        axisLine={{ stroke: axisColor }}
-                                                    />
-                                                    <YAxis
-                                                        stroke={textColor}
-                                                        fontSize={11}
-                                                        tickLine={false}
-                                                        axisLine={{ stroke: axisColor }}
-                                                        allowDecimals={false}
-                                                    />
-                                                    <Tooltip content={<CustomChartTooltip darkMode={darkMode} suffix="games finished" />} />
-                                                    <Bar dataKey="count" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-                                                </BarChart>
-                                            </ResponsiveContainer>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Top Genres Distribution */}
-                            <div className="bg-white dark:bg-gray-900 rounded-2xl p-5 border border-gray-100 dark:border-gray-800 shadow-sm">
-                                <div className="flex items-center justify-between mb-4">
-                                    <div className="flex items-center gap-2">
-                                        <BsLaptop className="w-3.5 h-3.5 text-emerald-500" />
-                                        <h4 className="text-xs font-display font-semibold text-primary dark:text-gray-100 uppercase tracking-wider">
-                                            Top Genres Distribution
-                                        </h4>
-                                    </div>
-                                    <span className="text-[11px] text-secondary dark:text-gray-400">
-                                        {topGameGenres.length} genres
-                                    </span>
-                                </div>
-
-                                {topGameGenres.length === 0 || games.length === 0 ? (
-                                    <div className="h-48 flex flex-col items-center justify-center text-secondary dark:text-gray-500 text-xs">
-                                        <BsController className="w-6 h-6 mb-2 opacity-30 text-emerald-400" />
-                                        No genre tags recorded in game logs yet
-                                    </div>
-                                ) : (
-                                    <div className="w-full h-64 min-h-[220px]">
-                                        <ResponsiveContainer width="100%" height="100%">
-                                            <BarChart
-                                                data={topGameGenres}
-                                                layout="vertical"
-                                                margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
-                                            >
-                                                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
-                                                <XAxis
-                                                    type="number"
-                                                    stroke={textColor}
-                                                    fontSize={11}
-                                                    tickLine={false}
-                                                    axisLine={{ stroke: axisColor }}
-                                                    allowDecimals={false}
-                                                />
-                                                <YAxis
-                                                    type="category"
-                                                    dataKey="genre"
-                                                    stroke={textColor}
-                                                    fontSize={11}
-                                                    tickLine={false}
-                                                    axisLine={{ stroke: axisColor }}
-                                                    width={100}
-                                                />
-                                                <Tooltip content={<CustomChartTooltip darkMode={darkMode} suffix="games" />} />
-                                                <Bar dataKey="count" radius={[0, 4, 4, 0]}>
-                                                    {topGameGenres.map((entry, index) => {
-                                                        const colors = ['#10b981', '#06b6d4', '#6366f1', '#8b5cf6', '#ec4899', '#f59e0b', '#3b82f6'];
-                                                        return <Cell key={`cell-genre-${index}`} fill={colors[index % colors.length]} />;
-                                                    })}
-                                                </Bar>
-                                            </BarChart>
-                                        </ResponsiveContainer>
-                                    </div>
-                                )}
-                            </div>
-                        </section>
+                                }
+                            >
+                                <PublicGamesAnalytics games={games} darkMode={darkMode} />
+                            </Suspense>
+                        )}
 
                         {/* Platform Filters */}
                         {allPlatforms.length > 0 && (
                             <section className="flex flex-wrap gap-2 mb-8">
                                 <button
+                                    type="button"
                                     onClick={() => setPlatformFilter('all')}
-                                    className={`text-xs px-3.5 py-1.5 rounded-full border font-medium transition-all cursor-pointer ${
+                                    className={`min-h-[44px] text-xs px-3.5 py-2 rounded-full border font-medium transition-colors cursor-pointer ${
                                         platformFilter === 'all'
                                             ? 'bg-primary text-white border-primary dark:bg-gray-100 dark:text-gray-900 dark:border-gray-100'
                                             : 'bg-white dark:bg-gray-900 text-secondary dark:text-gray-400 border-gray-200 dark:border-gray-700 hover:border-gray-400'
@@ -916,8 +783,9 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                                 {allPlatforms.map((p) => (
                                     <button
                                         key={p}
+                                        type="button"
                                         onClick={() => setPlatformFilter(p)}
-                                        className={`text-xs px-3.5 py-1.5 rounded-full border font-medium transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                                        className={`min-h-[44px] text-xs px-3.5 py-2 rounded-full border font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                                             platformFilter === p
                                                 ? 'bg-purple-600 text-white border-purple-600'
                                                 : 'bg-white dark:bg-gray-900 text-secondary dark:text-gray-400 border-gray-200 dark:border-gray-700 hover:border-gray-400'
@@ -948,79 +816,7 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                         ) : (
                             <section className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                                 {filteredGames.map((game) => (
-                                    <div
-                                        key={game.id}
-                                        className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 group"
-                                    >
-                                        <div className="relative w-full aspect-[16/10] bg-gray-100 dark:bg-gray-800 overflow-hidden">
-                                            {game.cover ? (
-                                                <img
-                                                    src={game.cover}
-                                                    alt={game.title}
-                                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                                                    loading="lazy"
-                                                />
-                                            ) : (
-                                                <div className="w-full h-full flex items-center justify-center p-3 text-center">
-                                                    <BsController className="w-8 h-8 text-secondary dark:text-gray-600" />
-                                                </div>
-                                            )}
-
-                                            {game.rating && (
-                                                <span className="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/70 text-amber-300 backdrop-blur-sm flex items-center gap-1">
-                                                    <BsStarFill className="w-2.5 h-2.5" />
-                                                    {game.rating}/10
-                                                </span>
-                                            )}
-
-                                            {(game.platform || game.isSteam) && (
-                                                <div className="absolute bottom-2 left-2 flex items-center gap-1 flex-wrap">
-                                                    {game.platform && game.platform !== 'Steam' && (
-                                                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 text-primary dark:text-gray-100 backdrop-blur-sm shadow-xs">
-                                                            {game.platform}
-                                                        </span>
-                                                    )}
-                                                    {game.isSteam && (
-                                                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#171a21]/90 text-blue-200 border border-blue-500/30 backdrop-blur-sm shadow-xs inline-flex items-center gap-1">
-                                                            <BsSteam className="w-2.5 h-2.5 text-blue-400" />
-                                                            Steam
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        <div className="p-3">
-                                            <h4 className="font-semibold text-xs text-primary dark:text-gray-100 truncate">
-                                                {game.title}
-                                            </h4>
-                                            <div className="flex items-center justify-between text-[11px] text-secondary dark:text-gray-400 mt-1">
-                                                <span className="flex items-center gap-1">
-                                                    <BsClock className="w-3 h-3" />
-                                                    {game.hoursPlayed || 0} hrs
-                                                </span>
-                                                {!game.finishedOn && game.storeUrl && (
-                                                    <a
-                                                        href={game.storeUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        onClick={(e) => e.stopPropagation()}
-                                                        className="text-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-0.5 text-[10px] font-medium"
-                                                        title="Steam Store Page"
-                                                    >
-                                                        <span>Store</span>
-                                                        <BsBoxArrowUpRight className="w-2 h-2" />
-                                                    </a>
-                                                )}
-                                                {game.finishedOn && (
-                                                    <span className="flex items-center gap-1">
-                                                        <BsCalendarCheck className="w-3 h-3" />
-                                                        {game.finishedOn.slice(0, 4)}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <PublicGameCard key={game.id || game.steamAppId || game.title} game={game} />
                                 ))}
                             </section>
                         )}
@@ -1033,7 +829,11 @@ const LibraryPage = ({ darkMode, setDarkMode, initialTab = 'books' }) => {
                 </footer>
             </main>
 
-            {selectedBook && <BookModal key={selectedBook.id || selectedBook.title} book={selectedBook} origin={modalOrigin} onClose={handleCloseBook} />}
+            {selectedBook && (
+                <Suspense fallback={null}>
+                    <BookModal key={selectedBook.id || selectedBook.title} book={selectedBook} origin={modalOrigin} onClose={handleCloseBook} />
+                </Suspense>
+            )}
 
             <style>{`[class*="overflow-x-auto"]::-webkit-scrollbar { display: none; }`}</style>
         </div>

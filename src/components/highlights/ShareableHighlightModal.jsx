@@ -1,180 +1,282 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
+import { DiarySheetModal } from '../ui/DiarySheetModal';
+import { DiaryBookCover } from '../ui/DiaryBookCover';
+import { DiaryGameCover } from '../ui/DiaryGameCover';
+import { recordClientError } from '../../lib/errorTelemetry';
 import {
-    BsX,
-    BsQuote,
-    BsCheck2,
-    BsClipboard,
-    BsShare,
-    BsGlobe,
-    BsBook,
-    BsController,
+  BsQuote,
+  BsCheck2,
+  BsClipboard,
+  BsGlobe,
+  BsJournalText,
+  BsShare,
 } from 'react-icons/bs';
 
+// DiarySheetModal supplies accessible role="dialog" and aria-modal="true" semantics.
 export default function ShareableHighlightModal({
-    isOpen,
-    onClose,
-    highlight,
-    isPublished = false,
-    onTogglePublish,
+  isOpen,
+  onClose,
+  highlight,
+  isPublished = false,
+  onTogglePublish,
 }) {
-    const [copied, setCopied] = useState(false);
-    const [actionLoading, setActionLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [prevKey, setPrevKey] = useState('');
+  const copyTimerRef = useRef(null);
 
-    if (!isOpen || !highlight) return null;
+  const currentKey = `${highlight?.id || ''}:${isOpen ? 'open' : 'closed'}`;
+  if (currentKey !== prevKey) {
+    setPrevKey(currentKey);
+    if (copied) setCopied(false);
+    if (actionError) setActionError('');
+  }
 
-    const quoteText = highlight.body || highlight.quote || '';
-    const itemTitle = highlight.mediaTitle || highlight.itemTitle || highlight.title || 'Untitled';
-    const itemCover = highlight.mediaCover || highlight.itemCover || highlight.cover || '';
-    const mediaType = highlight.mediaType || highlight.linkedMediaType || 'book';
-
-    const handleCopy = async () => {
-        const textToCopy = `“${quoteText}”\n— ${itemTitle}`;
-        try {
-            await navigator.clipboard.writeText(textToCopy);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch (err) {
-            console.error('Failed to copy highlight:', err);
-        }
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
+  }, [currentKey]);
 
-    const handlePublishToggle = async () => {
-        if (!onTogglePublish) return;
-        setActionLoading(true);
-        try {
-            await onTogglePublish(highlight);
-        } finally {
-            setActionLoading(false);
-        }
-    };
+  if (!isOpen || !highlight) return null;
 
-    return (
-        <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
-            onClick={onClose}
-        >
-            <div
-                role="dialog"
-                aria-modal="true"
-                aria-label="Share Highlight Dialog"
-                className="w-full max-w-md bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-200 dark:border-gray-800 shadow-2xl overflow-hidden flex flex-col animate-scale-up"
-                onClick={(e) => e.stopPropagation()}
+  const quoteText = highlight.body || highlight.quote || '';
+  const itemTitle =
+    highlight.mediaTitle ||
+    highlight.itemTitle ||
+    highlight.linkedMediaTitle ||
+    highlight.title ||
+    'Personal Note';
+  const itemCover = highlight.mediaCover || highlight.itemCover || highlight.cover || '';
+  const mediaType = highlight.mediaType || highlight.linkedMediaType || (highlight.type === 'game_moment' ? 'game' : highlight.type === 'book_quote' ? 'book' : 'note');
+
+  const typeBadge =
+    mediaType === 'game' ? 'Game Moment' : mediaType === 'book' ? 'Book Quote' : 'Diary Reflection';
+
+  const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+  const canShare = isNative || (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+
+  const handleCopy = async () => {
+    const textToCopy = `“${quoteText}”\n— ${itemTitle}`;
+    setActionError('');
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopied(true);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      recordClientError('ShareableHighlightModal.copy', err);
+      setActionError('Could not access clipboard on this device.');
+    }
+  };
+
+  const handleShare = async () => {
+    const textToShare = `“${quoteText}”\n— ${itemTitle}`;
+    setActionError('');
+    try {
+      if (isNative) {
+        const { Share } = await import('@capacitor/share');
+        await Share.share({
+          title: itemTitle,
+          text: textToShare,
+          dialogTitle: 'Share highlight',
+        });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: itemTitle,
+          text: textToShare,
+        });
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || /cancel|dismiss/i.test(String(err?.message || err))) {
+        return;
+      }
+      recordClientError('ShareableHighlightModal.share', err);
+      setActionError('Could not open the share sheet on this device.');
+    }
+  };
+
+  const handlePublishToggle = async () => {
+    if (!onTogglePublish) return;
+    setActionLoading(true);
+    setActionError('');
+    try {
+      await onTogglePublish(highlight, !isPublished);
+    } catch (err) {
+      recordClientError('ShareableHighlightModal.togglePublish', err);
+      setActionError(err?.message || 'Could not update published status.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  return (
+    <DiarySheetModal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Shareable Highlight"
+      subtitle="Copy or optionally publish this quote to your public highlights."
+      maxWidth={460}
+      zIndex={320}
+      footer={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="diary-press min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+              style={{
+                background: 'var(--t-sheet-item-bg)',
+                color: 'var(--t-sheet-ink)',
+                border: '1px solid var(--t-sheet-border)',
+              }}
             >
-                {/* Header */}
-                <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
-                    <h3 className="text-base font-bold font-display text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                        <BsShare className="w-4 h-4 text-amber-500" />
-                        Shareable Highlight
-                    </h3>
-                    <button
-                        type="button"
-                        aria-label="Close modal"
-                        onClick={onClose}
-                        className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                    >
-                        <BsX className="w-5 h-5" />
-                    </button>
-                </div>
+              {copied ? (
+                <>
+                  <BsCheck2 className="w-4 h-4" aria-hidden="true" /> Copied!
+                </>
+              ) : (
+                <>
+                  <BsClipboard className="w-3.5 h-3.5" aria-hidden="true" /> Copy
+                </>
+              )}
+            </button>
 
-                {/* Highlight Quote Card */}
-                <div className="my-6 p-6 rounded-2xl bg-gradient-to-br from-amber-50/60 via-amber-100/30 to-amber-50/20 dark:from-amber-950/30 dark:via-gray-900 dark:to-amber-950/20 border border-amber-200/60 dark:border-amber-800/40 relative shadow-sm">
-                    <BsQuote className="w-10 h-10 text-amber-400/50 dark:text-amber-500/30 absolute top-3 left-3 -scale-x-100" />
+            {canShare && (
+              <button
+                type="button"
+                onClick={handleShare}
+                className="diary-press min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+                style={{
+                  background: 'var(--t-sheet-item-bg)',
+                  color: 'var(--t-sheet-ink)',
+                  border: '1px solid var(--t-sheet-border)',
+                }}
+              >
+                <BsShare className="w-3.5 h-3.5" aria-hidden="true" /> Share
+              </button>
+            )}
+          </div>
 
-                    <div className="relative z-10 pt-4">
-                        <blockquote className="text-gray-900 dark:text-gray-100 font-serif italic text-base sm:text-lg leading-relaxed mb-5">
-                            &ldquo;{quoteText}&rdquo;
-                        </blockquote>
-
-                        {/* Attribution */}
-                        <div className="flex items-center gap-3 pt-3 border-t border-amber-200/50 dark:border-amber-800/30">
-                            <div className="w-8 h-11 rounded-md overflow-hidden bg-gray-200 dark:bg-gray-800 shrink-0 border border-amber-200 dark:border-amber-900">
-                                {itemCover ? (
-                                    <img
-                                        src={itemCover}
-                                        alt={itemTitle}
-                                        className="w-full h-full object-cover"
-                                    />
-                                ) : mediaType === 'book' ? (
-                                    <div className="w-full h-full flex items-center justify-center text-emerald-500">
-                                        <BsBook className="w-4 h-4" />
-                                    </div>
-                                ) : (
-                                    <div className="w-full h-full flex items-center justify-center text-indigo-500">
-                                        <BsController className="w-4 h-4" />
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="min-w-0 flex-1">
-                                <p className="text-xs font-bold text-gray-900 dark:text-gray-100 truncate">
-                                    {itemTitle}
-                                </p>
-                                <span className="text-[10px] uppercase font-bold text-gray-500 tracking-wider">
-                                    {mediaType === 'book' ? 'Book Quote' : 'Game Moment'}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Footer Actions */}
-                <div className="flex items-center justify-between gap-2 pt-2">
-                    <button
-                        type="button"
-                        onClick={handleCopy}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors"
-                    >
-                        {copied ? (
-                            <>
-                                <BsCheck2 className="w-4 h-4 text-emerald-500" />
-                                Copied!
-                            </>
-                        ) : (
-                            <>
-                                <BsClipboard className="w-3.5 h-3.5" />
-                                Copy
-                            </>
-                        )}
-                    </button>
-
-                    {onTogglePublish && (
-                        <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={handlePublishToggle}
-                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
-                                isPublished
-                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 hover:bg-rose-100'
-                                    : 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm'
-                            }`}
-                        >
-                            <BsGlobe className="w-3.5 h-3.5" />
-                            {isPublished ? 'Unpublish from Public' : 'Publish to Highlights'}
-                        </button>
-                    )}
-                </div>
-            </div>
+          {onTogglePublish && (
+            <button
+              type="button"
+              disabled={actionLoading}
+              onClick={handlePublishToggle}
+              className="diary-press min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+              style={{
+                background: isPublished ? 'var(--t-danger-bg)' : 'var(--t-sheet-accent)',
+                color: isPublished ? 'var(--t-sheet-danger)' : 'var(--t-sheet-on-accent)',
+                border: isPublished ? '1px solid var(--t-danger-border)' : 'none',
+              }}
+            >
+              <BsGlobe className="w-3.5 h-3.5" aria-hidden="true" />
+              {isPublished ? 'Unpublish from Public' : 'Publish to Highlights'}
+            </button>
+          )}
         </div>
-    );
+      }
+    >
+      <div className="space-y-4">
+        <div
+          className="p-5 rounded-2xl relative"
+          style={{
+            background: 'var(--t-sheet-item-bg)',
+            border: '1px solid var(--t-sheet-border)',
+            color: 'var(--t-sheet-ink)',
+          }}
+        >
+          <BsQuote className="w-9 h-9 opacity-25 absolute top-3 left-3 -scale-x-100" aria-hidden="true" />
+          <div className="relative z-10 pt-4">
+            <blockquote className="diary-font-head italic text-base sm:text-lg leading-relaxed mb-4">
+              &ldquo;{quoteText}&rdquo;
+            </blockquote>
+            <div
+              className="flex items-center gap-3 pt-3"
+              style={{ borderTop: '1px solid var(--t-sheet-border)' }}
+            >
+              {mediaType === 'book' ? (
+                <DiaryBookCover
+                  book={{ title: itemTitle, cover: itemCover }}
+                  src={itemCover}
+                  width={36}
+                  height={52}
+                  compact
+                  showCrease={false}
+                />
+              ) : mediaType === 'game' ? (
+                <DiaryGameCover
+                  src={itemCover}
+                  alt={itemTitle}
+                  width={36}
+                  height={52}
+                  compact
+                  className="rounded-md shrink-0"
+                />
+              ) : (
+                <div
+                  className="w-9 h-[52px] rounded-md overflow-hidden shrink-0 flex items-center justify-center"
+                  style={{
+                    background: 'var(--t-sheet-bg)',
+                    border: '1px solid var(--t-sheet-border)',
+                  }}
+                >
+                  <BsJournalText className="w-4 h-4" aria-hidden="true" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold truncate">{itemTitle}</p>
+                <span className="text-[10px] uppercase font-bold tracking-wider" style={{ color: 'var(--t-sheet-muted)' }}>
+                  {typeBadge}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {actionError && (
+          <p
+            role="alert"
+            className="text-xs font-semibold px-3 py-2 rounded-xl"
+            style={{
+              background: 'var(--t-danger-bg)',
+              color: 'var(--t-sheet-danger)',
+              border: '1px solid var(--t-danger-border)',
+            }}
+          >
+            {actionError}
+          </p>
+        )}
+      </div>
+    </DiarySheetModal>
+  );
 }
 
 ShareableHighlightModal.propTypes = {
-    isOpen: PropTypes.bool.isRequired,
-    onClose: PropTypes.func.isRequired,
-    highlight: PropTypes.shape({
-        id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-        body: PropTypes.string,
-        quote: PropTypes.string,
-        mediaTitle: PropTypes.string,
-        itemTitle: PropTypes.string,
-        title: PropTypes.string,
-        mediaCover: PropTypes.string,
-        itemCover: PropTypes.string,
-        cover: PropTypes.string,
-        mediaType: PropTypes.string,
-        linkedMediaType: PropTypes.string,
-    }),
-    isPublished: PropTypes.bool,
-    onTogglePublish: PropTypes.func,
+  isOpen: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  highlight: PropTypes.shape({
+    id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    type: PropTypes.string,
+    body: PropTypes.string,
+    quote: PropTypes.string,
+    mediaTitle: PropTypes.string,
+    itemTitle: PropTypes.string,
+    linkedMediaTitle: PropTypes.string,
+    title: PropTypes.string,
+    mediaCover: PropTypes.string,
+    itemCover: PropTypes.string,
+    cover: PropTypes.string,
+    mediaType: PropTypes.string,
+    linkedMediaType: PropTypes.string,
+  }),
+  isPublished: PropTypes.bool,
+  onTogglePublish: PropTypes.func,
 };

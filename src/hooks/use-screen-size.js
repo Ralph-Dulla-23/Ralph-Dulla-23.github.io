@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react"
-
-const SCREEN_SIZES = ["xs", "sm", "md", "lg", "xl", "2xl"]
+import { useEffect, useMemo, useState } from "react"
 
 const sizeOrder = {
   xs: 0,
@@ -9,6 +7,20 @@ const sizeOrder = {
   lg: 3,
   xl: 4,
   "2xl": 5,
+}
+
+function resolveScreenSize(width) {
+  if (width >= 1536) return "2xl"
+  if (width >= 1280) return "xl"
+  if (width >= 1024) return "lg"
+  if (width >= 768) return "md"
+  if (width >= 640) return "sm"
+  return "xs"
+}
+
+function getInitialScreenSize() {
+  if (typeof window === "undefined") return "xs"
+  return resolveScreenSize(window.innerWidth)
 }
 
 /**
@@ -50,30 +62,16 @@ class ComparableScreenSize {
 
 /**
  * Hook that returns the current screen size and provides comparison methods.
- * Debounced to optimize performance during window resizing.
- * 
+ * Initializes synchronously from window.innerWidth and debounces resize events.
+ *
  * @returns {ComparableScreenSize} Current screen size object with comparison methods
  */
 const useScreenSize = () => {
-  const [screenSize, setScreenSize] = useState("xs")
+  const [screenSize, setScreenSize] = useState(getInitialScreenSize)
 
   useEffect(() => {
     const handleResize = () => {
-      const width = window.innerWidth
-
-      if (width >= 1536) {
-        setScreenSize("2xl")
-      } else if (width >= 1280) {
-        setScreenSize("xl")
-      } else if (width >= 1024) {
-        setScreenSize("lg")
-      } else if (width >= 768) {
-        setScreenSize("md")
-      } else if (width >= 640) {
-        setScreenSize("sm")
-      } else {
-        setScreenSize("xs")
-      }
+      setScreenSize(resolveScreenSize(window.innerWidth))
     }
 
     let timeoutId
@@ -82,7 +80,6 @@ const useScreenSize = () => {
       timeoutId = setTimeout(handleResize, 150)
     }
 
-    handleResize()
     window.addEventListener("resize", debouncedHandleResize)
     return () => {
       window.removeEventListener("resize", debouncedHandleResize)
@@ -90,7 +87,7 @@ const useScreenSize = () => {
     }
   }, [])
 
-  return new ComparableScreenSize(screenSize)
+  return useMemo(() => new ComparableScreenSize(screenSize), [screenSize])
 }
 
 export { useScreenSize }

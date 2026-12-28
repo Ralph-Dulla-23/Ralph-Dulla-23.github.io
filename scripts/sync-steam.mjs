@@ -26,8 +26,17 @@ if (fs.existsSync(envPath)) {
 }
 
 const DEFAULT_STEAM_ID = '76561198417375364';
+const STEAM_FETCH_TIMEOUT_MS = 10_000;
 const steamId = process.env.STEAM_ID64 || process.argv[2] || DEFAULT_STEAM_ID;
 const apiKey = process.env.STEAM_API_KEY || null;
+
+function fetchWithTimeout(url, options = {}) {
+    const { timeoutMs = STEAM_FETCH_TIMEOUT_MS, ...fetchInit } = options;
+    return fetch(url, {
+        ...fetchInit,
+        signal: AbortSignal.timeout(timeoutMs),
+    });
+}
 
 /**
  * Clean XML CDATA or plain text
@@ -122,7 +131,7 @@ export function parseSteamXmlProfile(xml) {
  * Fetch profile via Web API (when API key is present)
  */
 async function fetchViaSteamApi(key, id) {
-    const summaryRes = await fetch(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${key}&steamids=${id}`);
+    const summaryRes = await fetchWithTimeout(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${key}&steamids=${id}`);
     if (!summaryRes.ok) throw new Error(`Steam API player summary failed: ${summaryRes.status}`);
     const summaryData = await summaryRes.json();
     const player = summaryData?.response?.players?.[0];
@@ -130,7 +139,7 @@ async function fetchViaSteamApi(key, id) {
 
     let ownedGames = [];
     try {
-        const ownedRes = await fetch(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key=${key}&steamid=${id}&include_appinfo=1&include_played_free_games=1`);
+        const ownedRes = await fetchWithTimeout(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key=${key}&steamid=${id}&include_appinfo=1&include_played_free_games=1`);
         if (ownedRes.ok) {
             const ownedData = await ownedRes.json();
             ownedGames = ownedData?.response?.games || [];
@@ -141,7 +150,7 @@ async function fetchViaSteamApi(key, id) {
 
     let recentGamesRaw = [];
     try {
-        const recentRes = await fetch(`https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v0001/?key=${key}&steamid=${id}`);
+        const recentRes = await fetchWithTimeout(`https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v0001/?key=${key}&steamid=${id}`);
         if (recentRes.ok) {
             const recentData = await recentRes.json();
             recentGamesRaw = recentData?.response?.games || [];
@@ -239,7 +248,7 @@ export async function syncSteamStats() {
 
     if (!data) {
         console.log('[Steam Sync] Fetching public Steam XML feed...');
-        const res = await fetch(`https://steamcommunity.com/profiles/${steamId}/?xml=1`, {
+        const res = await fetchWithTimeout(`https://steamcommunity.com/profiles/${steamId}/?xml=1`, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Steam-Stats-Sync',
             },
@@ -249,6 +258,21 @@ export async function syncSteamStats() {
         }
         const xml = await res.text();
         data = parseSteamXmlProfile(xml);
+    }
+
+    if (fs.existsSync(OUTPUT_FILE)) {
+        try {
+            const existing = JSON.parse(fs.readFileSync(OUTPUT_FILE, 'utf-8'));
+            if (
+                JSON.stringify({ ...existing, updatedAt: '' }) ===
+                JSON.stringify({ ...data, updatedAt: '' })
+            ) {
+                console.log('[Steam Sync] No stat changes detected; skipping file write.');
+                return existing;
+            }
+        } catch {
+            // Existing file unreadable or malformed; proceed with writing fresh data
+        }
     }
 
     const dir = path.dirname(OUTPUT_FILE);

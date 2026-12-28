@@ -11,9 +11,9 @@ const navConfigUrl = pathToFileURL(path.resolve(__dirname, '../src/components/di
 const appJsxPath = path.resolve(__dirname, '../src/App.jsx');
 const appJsxContent = fs.readFileSync(appJsxPath, 'utf8');
 
-test('TC-01: App.jsx defines all six destination routes inside one owner-protected layout', () => {
+test('TC-01: App.jsx defines all destination routes inside one owner-protected layout', () => {
     assert.match(appJsxContent, /path="\/app"[\s\S]*?<RequireAuth>[\s\S]*?<DiaryShell[\s\S]*?<Outlet \/>/);
-    for (const subpath of ['home', 'library/books', 'library/games', 'calendar', 'journal', 'insights']) {
+    for (const subpath of ['home', 'library/books', 'library/games', 'calendar', 'journal', 'insights', 'settings']) {
         assert.ok(appJsxContent.includes(`path="${subpath}"`), `${subpath} must be nested under /app`);
     }
 });
@@ -29,7 +29,7 @@ test('TC-03: navigationConfig defines exactly 5 primary persistent tabs', async 
 
     assert.equal(PRIMARY_DIARY_TABS.length, 5, 'Must have exactly 5 persistent tabs');
     const tabKeys = PRIMARY_DIARY_TABS.map((t) => t.id);
-    assert.deepEqual(tabKeys, ['home', 'library', 'calendar', 'journal', 'insights']);
+    assert.deepEqual(tabKeys, ['home', 'library', 'calendar', 'notes', 'settings']);
 
     // Ensure no public routes in primary private tabs
     assert.ok(!PRIMARY_DIARY_TABS.some((t) => t.path === '/stats' || t.path === '/portfolio'));
@@ -43,8 +43,10 @@ test('TC-04: getActiveTab derives active tab directly from location.pathname', a
     assert.equal(getActiveTab('/app/library/games'), 'library');
     assert.equal(getActiveTab('/app/library'), 'library');
     assert.equal(getActiveTab('/app/calendar'), 'calendar');
-    assert.equal(getActiveTab('/app/journal'), 'journal');
-    assert.equal(getActiveTab('/app/insights'), 'insights');
+    assert.equal(getActiveTab('/app/journal'), 'notes');
+    assert.equal(getActiveTab('/app/notes'), 'notes');
+    assert.equal(getActiveTab('/app/settings'), 'settings');
+    assert.equal(getActiveTab('/app/insights'), 'home');
     assert.equal(getActiveTab('/unknown'), null);
 });
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useCallback } from "react"
+import PropTypes from "prop-types"
 import { cn } from "@/lib/utils"
 import { useDimensions } from "@/components/hooks/use-debounced-dimensions"
 
@@ -7,38 +8,41 @@ const PixelTrail = ({
   fadeDuration = 500,
   delay = 0,
   className,
-  pixelColor = "currentColor", // Now uses color directly
+  pixelColor = "currentColor",
 }) => {
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
+  const ctxRef = useRef(null)
+  const rectRef = useRef(null)
   const dimensions = useDimensions(containerRef)
-  
-  // Keep track of active pixels to draw
-  // Using a Map for O(1) lookups and updates
+
+  // Keep track of active pixels to draw using a Map for O(1) lookups and updates
   const activePixels = useRef(new Map())
   const rafRef = useRef(null)
   const drawRef = useRef(null)
 
   const draw = useCallback(() => {
+    rafRef.current = null
+    if (typeof document !== "undefined" && document.hidden) return
+
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const ctx = canvas.getContext("2d")
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    let ctx = ctxRef.current
+    if (!ctx) {
+      ctx = canvas.getContext("2d")
+      ctxRef.current = ctx
+    }
+    if (!ctx) return
 
-    // Set fill color - we'll handle opacity manually
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.fillStyle = pixelColor
 
     const now = performance.now()
-    
-    // Iterate and draw active pixels
+
     for (const [key, startTime] of activePixels.current.entries()) {
       const elapsed = now - startTime - delay
-      
-      if (elapsed < 0) {
-        // Pixel is in delay phase, draw nothing yet or handle as you like
-        continue
-      }
+      if (elapsed < 0) continue
 
       const progress = Math.min(elapsed / fadeDuration, 1)
       const opacity = 1 - progress
@@ -49,15 +53,12 @@ const PixelTrail = ({
       }
 
       const [x, y] = key.split("-").map(Number)
-      
       ctx.globalAlpha = opacity
       ctx.fillRect(x * pixelSize, y * pixelSize, pixelSize, pixelSize)
     }
 
-    if (activePixels.current.size > 0) {
+    if (activePixels.current.size > 0 && !document.hidden) {
       rafRef.current = requestAnimationFrame(drawRef.current)
-    } else {
-      rafRef.current = null
     }
   }, [pixelSize, fadeDuration, delay, pixelColor])
 
@@ -65,17 +66,54 @@ const PixelTrail = ({
     drawRef.current = draw
   }, [draw])
 
+  // Cache 2D context once on mount
+  useEffect(() => {
+    if (canvasRef.current) {
+      ctxRef.current = canvasRef.current.getContext("2d")
+    }
+    return () => {
+      ctxRef.current = null
+    }
+  }, [])
+
+  // Cache container bounding rect via ResizeObserver + window resize so mousemove avoids layout thrashing
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return undefined
+
+    const updateRect = () => {
+      if (containerRef.current) {
+        rectRef.current = containerRef.current.getBoundingClientRect()
+      }
+    }
+
+    updateRect()
+
+    let observer = null
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateRect)
+      observer.observe(container)
+    }
+    window.addEventListener("resize", updateRect, { passive: true })
+
+    return () => {
+      if (observer) observer.disconnect()
+      window.removeEventListener("resize", updateRect)
+    }
+  }, [])
+
   const handleMouseMove = useCallback((e) => {
+    if (typeof document !== "undefined" && document.hidden) return
     if (!containerRef.current || !canvasRef.current) return
 
-    const rect = containerRef.current.getBoundingClientRect()
+    const rect = rectRef.current || containerRef.current.getBoundingClientRect()
+    rectRef.current = rect
+
     const x = Math.floor((e.clientX - rect.left) / pixelSize)
     const y = Math.floor((e.clientY - rect.top) / pixelSize)
 
     const key = `${x}-${y}`
-    const now = performance.now()
-    
-    activePixels.current.set(key, now)
+    activePixels.current.set(key, performance.now())
 
     if (!rafRef.current && drawRef.current) {
       rafRef.current = requestAnimationFrame(drawRef.current)
@@ -87,17 +125,36 @@ const PixelTrail = ({
     if (canvasRef.current && dimensions.width && dimensions.height) {
       canvasRef.current.width = dimensions.width
       canvasRef.current.height = dimensions.height
-      // Trigger a redraw if we have active pixels
-      if (activePixels.current.size > 0 && !rafRef.current && drawRef.current) {
+      ctxRef.current = canvasRef.current.getContext("2d")
+      if (containerRef.current) {
+        rectRef.current = containerRef.current.getBoundingClientRect()
+      }
+      if (activePixels.current.size > 0 && !rafRef.current && drawRef.current && !document.hidden) {
         rafRef.current = requestAnimationFrame(drawRef.current)
       }
     }
   }, [dimensions])
 
-  // Cleanup
+  // Pause RAF when tab is hidden and resume if active pixels remain
   useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafRef.current) {
+          cancelAnimationFrame(rafRef.current)
+          rafRef.current = null
+        }
+      } else if (activePixels.current.size > 0 && !rafRef.current && drawRef.current) {
+        rafRef.current = requestAnimationFrame(drawRef.current)
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange)
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
     }
   }, [])
 
@@ -116,6 +173,14 @@ const PixelTrail = ({
       />
     </div>
   )
+}
+
+PixelTrail.propTypes = {
+  pixelSize: PropTypes.number,
+  fadeDuration: PropTypes.number,
+  delay: PropTypes.number,
+  className: PropTypes.string,
+  pixelColor: PropTypes.string,
 }
 
 export { PixelTrail }

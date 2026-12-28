@@ -1,305 +1,518 @@
-import AnimatedNumber from '../../components/motion/AnimatedNumber';
 import React, { useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
-import { NavLink, Link } from 'react-router-dom';
-import { DiaryShell } from '../../components/diary/DiaryShell';
-import HomeHighlights from '../../components/home/HomeHighlights';
+import { useNavigate } from 'react-router-dom';
+import { BsCloudArrowUp } from 'react-icons/bs';
+import { DiaryShell, useDiaryToast } from '../../components/diary/DiaryShell';
+import HomeHighlights, { HomeRecentActivity } from '../../components/home/HomeHighlights';
+import HomeAlmanacSection from '../../components/home/HomeAlmanacSection';
+import { BookQuickPeekSheet } from '../../components/library/BookQuickPeekSheet';
+import { DiaryConfirmSheet } from '../../components/ui/DiarySheetModal';
 import { useAuth } from '../../context/AuthContext';
 import { useTimer } from '../../context/TimerContext';
-import { watchPublicBooks, watchPublicGames } from '../../lib/db';
-import { useDiarySessions } from '../../hooks/useDiarySessions';
-import { toLocalDateKey, getCurrentLocalDateKey } from '../../domain/dates';
 import {
-    BsBook,
-    BsController,
-    BsCalendar3,
-    BsJournalText,
-    BsClock,
-    BsArrowRight,
-    BsPlusLg,
-    BsCloudArrowUp,
-} from 'react-icons/bs';
+  watchPublicBooks,
+  watchPublicGames,
+  getAllSessions,
+  deleteBook,
+  filterDeletedSessions,
+  getCachedPrivateBooks,
+  getCachedPrivateGames,
+} from '../../lib/db';
+import { useDiarySessions } from '../../hooks/useDiarySessions';
+import { useBookmoryHistory } from '../../hooks/useBookmoryHistory';
+import { useReadingGoals } from '../../hooks/useReadingGoals';
+import { DEFAULT_TIMEZONE, toLocalDateKey, getCurrentLocalDateKey } from '../../domain/dates';
+import {
+  buildMonthlyChronicle,
+  buildAnnualChronicle,
+  buildAllTimeChronicle,
+} from '../../domain/selectors/chronicleSelectors';
+import { getBookCoverUrl, getBookStableId } from '../../components/library/bookSpinePalette';
+import { recordClientError } from '../../lib/errorTelemetry';
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MS_PER_DAY = 86_400_000;
+
+function shiftDateKey(dateKey, deltaDays) {
+  const dt = new Date(`${dateKey}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return new Date(dt.getTime() + deltaDays * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+function getTimeGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export default function HomePage({ darkMode, setDarkMode }) {
-    const { user } = useAuth();
-    const { startTimer } = useTimer();
+  const { user } = useAuth();
+  const { startTimer } = useTimer();
+  const navigate = useNavigate();
+  const notify = useDiaryToast();
 
-    const [activeBooks, setActiveBooks] = useState([]);
-    const [activeGames, setActiveGames] = useState([]);
-    const [loading, setLoading] = useState(true);
+  const cachedBooks = user?.uid ? getCachedPrivateBooks(user.uid) : null;
+  const cachedGames = user?.uid ? getCachedPrivateGames(user.uid) : null;
+  const [allBooks, setAllBooks] = useState(() => cachedBooks || []);
+  const [allGames, setAllGames] = useState(() => cachedGames || []);
+  const [activeBooks, setActiveBooks] = useState(() =>
+    (cachedBooks || []).filter((b) => b.status === 'reading' || b.status === 'rereading'),
+  );
+  const [activeGames, setActiveGames] = useState(() =>
+    (cachedGames || []).filter((g) => {
+      const s = g.status || (g.finishedOn ? 'finished' : 'playing');
+      return s === 'playing' || s === 'replaying';
+    }),
+  );
+  const [legacySessions, setLegacySessions] = useState([]);
+  const [loading, setLoading] = useState(() => !(cachedBooks && cachedGames));
+  const [peekBook, setPeekBook] = useState(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
 
-    // Live reactive subscription to canonical sessions (PR 08)
-    const { sessions: liveSessions, loading: sessionLoading, metadata: sessionMetadata, error: sessionError } = useDiarySessions();
+  const { sessions: canonicalSessions, loading: sessionLoading, metadata: sessionMetadata, error: sessionError } = useDiarySessions();
+  const { aggregates: historicalAggregates } = useBookmoryHistory();
+  const { goals } = useReadingGoals(user?.uid);
 
-    const todayFormatted = new Intl.DateTimeFormat('en-US', {
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
-    }).format(new Date());
-
-    const [todayDateKey, setTodayDateKey] = useState(getCurrentLocalDateKey);
-    useEffect(() => {
-        const refreshToday = () => setTodayDateKey(getCurrentLocalDateKey());
-        document.addEventListener('visibilitychange', refreshToday);
-        const id = setInterval(refreshToday, 60_000);
-        return () => { clearInterval(id); document.removeEventListener('visibilitychange', refreshToday); };
-    }, []);
-
-    const todayStats = useMemo(() => {
-        let readingMinutes = 0;
-        let pagesLogged = 0;
-        let gamingMinutes = 0;
-        let sessionCount = 0;
-
-        (liveSessions || []).forEach((s) => {
-            if (s.isDailySession === false) return;
-            const dateStr = toLocalDateKey(s.date || s.startedAt);
-            if (dateStr !== todayDateKey) return;
-
-            sessionCount += 1;
-            const isBook = s.mediaType ? s.mediaType === 'book' : (s.fromPage !== undefined || s.pagesRead !== undefined);
-            const durationMins = s.durationMinutes || (s.activeSeconds ? Math.round(s.activeSeconds / 60) : 0);
-
-            if (isBook) {
-                readingMinutes += durationMins;
-                if (typeof s.pagesRead === 'number') {
-                    pagesLogged += s.pagesRead;
-                } else if (s.endPage !== undefined && s.startPage !== undefined) {
-                    pagesLogged += Math.max(0, Number(s.endPage) - Number(s.startPage));
-                }
-            } else {
-                gamingMinutes += durationMins;
-            }
-        });
-
-        return {
-            readingMinutes,
-            pagesLogged,
-            gamingMinutes,
-            sessionCount,
-            hasData: sessionCount > 0,
-        };
-    }, [liveSessions, todayDateKey]);
-
-    useEffect(() => {
-        if (!user) return;
-        let booksLoaded = false;
-        let gamesLoaded = false;
-
-        const unsubBooks = watchPublicBooks(user.uid, (books) => {
-            const reading = books.filter((b) => b.status === 'reading');
-            setActiveBooks(reading);
-            booksLoaded = true;
-            if (gamesLoaded) setLoading(false);
-        });
-
-        const unsubGames = watchPublicGames(user.uid, (games) => {
-            const playing = games.filter((g) => {
-                const s = g.status || (g.finishedOn ? 'finished' : 'playing');
-                return s === 'playing';
-            });
-            setActiveGames(playing);
-            gamesLoaded = true;
-            if (booksLoaded) setLoading(false);
-        });
-
-        return () => {
-            unsubBooks();
-            unsubGames();
-        };
-    }, [user]);
-
-    const handleContinueBook = (book) => {
-        const safeId = String(book.id || book.coverId || (book.title || 'book').replace(/\s+/g, '-').toLowerCase());
-        startTimer({
-            mediaType: 'book',
-            itemId: safeId,
-            itemTitle: book.title,
-            itemCover: book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-M.jpg` : ''),
-            fromPage: book.currentPage || 0,
-            totalPages: book.pages || null,
-        });
+  const [todayDateKey, setTodayDateKey] = useState(getCurrentLocalDateKey);
+  useEffect(() => {
+    const refreshToday = () => setTodayDateKey(getCurrentLocalDateKey());
+    document.addEventListener('visibilitychange', refreshToday);
+    const id = setInterval(refreshToday, 60_000);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', refreshToday);
     };
+  }, []);
 
-    const handleContinueGame = (game) => {
-        const safeId = String(game.id || game.rawgId || game.title);
-        startTimer({
-            mediaType: 'game',
-            itemId: safeId,
-            itemTitle: game.title,
-            itemCover: game.cover || '',
-            fromHours: game.hoursPlayed || 0,
-        });
+  useEffect(() => {
+    if (!user) return undefined;
+    let booksLoaded = false;
+    let gamesLoaded = false;
+
+    const unsubBooks = watchPublicBooks(user.uid, (books) => {
+      setAllBooks(books);
+      setActiveBooks(books.filter((b) => b.status === 'reading' || b.status === 'rereading'));
+      booksLoaded = true;
+      if (gamesLoaded) setLoading(false);
+    });
+
+    const unsubGames = watchPublicGames(user.uid, (games) => {
+      setAllGames(games);
+      setActiveGames(
+        games.filter((g) => {
+          const s = g.status || (g.finishedOn ? 'finished' : 'playing');
+          return s === 'playing' || s === 'replaying';
+        }),
+      );
+      gamesLoaded = true;
+      if (booksLoaded) setLoading(false);
+    });
+
+    let active = true;
+    getAllSessions(user.uid, { legacyOnly: true })
+      .then((all) => {
+        if (active) setLegacySessions(Array.isArray(all) ? all : []);
+      })
+      .catch((err) => {
+        recordClientError('HomePage.getAllSessions', err);
+      });
+
+    return () => {
+      active = false;
+      unsubBooks();
+      unsubGames();
     };
+  }, [user]);
 
-    return (
-        <DiaryShell title="Diary Home" darkMode={darkMode} setDarkMode={setDarkMode}>
-            {/* Header Greeting */}
-            <div className="mb-8 diary-section-motion">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="text-xs uppercase tracking-wider font-semibold text-gray-500 dark:text-gray-400">
-                        {todayFormatted}
-                    </div>
-                    {sessionError ? (
-                            <span role="alert" className="text-xs text-red-600 dark:text-red-400">Sessions unavailable: {sessionError.code || sessionError.message}</span>
-                        ) : sessionMetadata?.hasPendingWrites ? (
-                            <span className="text-xs text-amber-700 dark:text-amber-300" role="status"><BsCloudArrowUp className="inline-block mr-1" />Unsynced changes</span>
-                        ) : null}
-                </div>
-                <h1 className="text-2xl sm:text-3xl font-bold font-display text-gray-900 dark:text-gray-100">
-                    Welcome back{user?.email ? `, ${user.email.split('@')[0]}` : ''}
-                </h1>
-                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    A little reading, a little adventure. Make today yours.
-                </p>
-            </div>
+  const liveSessions = useMemo(() => {
+    const map = new Map();
+    (legacySessions || []).forEach((s) => {
+      if (s && s.id) map.set(String(s.id), s);
+    });
+    (canonicalSessions || []).forEach((s) => {
+      if (s && s.id) map.set(String(s.id), s);
+    });
+    return filterDeletedSessions(Array.from(map.values()));
+  }, [legacySessions, canonicalSessions]);
 
-            <HomeHighlights books={activeBooks} games={activeGames} sessions={liveSessions} loading={loading} onRead={handleContinueBook} onPlay={handleContinueGame} />
+  const {
+    todayStats,
+    weekDays,
+    weekSummary,
+    currentStreak,
+    paceEta,
+    lastFinished,
+    hasGamingActivity,
+  } = useMemo(() => {
+    let readingMinutes = 0;
+    let pagesLogged = 0;
+    let gamingMinutes = 0;
+    let sessionCount = 0;
+    let anyGameSessions = false;
+    const activeDates = new Set();
+    const weekReadingMinutesByDate = new Map();
+    const weekPagesByDate = new Map();
+    let totalBookPagesRecent = 0;
+    const bookDaysRecent = new Set();
 
-            {/* Today Summary */}
-            <div className="mb-8 diary-section-motion">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-3">
-                    Today&apos;s Summary
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="diary-stat-card p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 shadow-sm">
-                        <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5 mb-1">
-                            <BsClock className="w-3.5 h-3.5 text-primary dark:text-emerald-400" />
-                            Reading Time
-                        </div>
-                        <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                            {sessionError || sessionLoading ? '—' : <AnimatedNumber value={todayStats.readingMinutes} />}
-                        </div>
-                        <div className="text-[11px] text-gray-400 mt-0.5">minutes</div>
-                    </div>
+    // Current week (Sun..Sat) date keys
+    const now = new Date();
+    const startOfWeek = new Date(now);
+    startOfWeek.setDate(now.getDate() - now.getDay());
+    const rawDays = WEEKDAYS.map((label, i) => {
+      const d = new Date(startOfWeek);
+      d.setDate(startOfWeek.getDate() + i);
+      const key = toLocalDateKey(d);
+      return {
+        label,
+        key,
+        isToday: key === todayDateKey,
+      };
+    });
+    const weekKeySet = new Set(rawDays.map((d) => d.key));
 
-                    <div className="diary-stat-card p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 shadow-sm">
-                        <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5 mb-1">
-                            <BsBook className="w-3.5 h-3.5 text-primary dark:text-emerald-400" />
-                            Pages Logged
-                        </div>
-                        <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                            {sessionError || sessionLoading ? '—' : <AnimatedNumber value={todayStats.pagesLogged} />}
-                        </div>
-                        <div className="text-[11px] text-gray-400 mt-0.5">pages</div>
-                    </div>
+    (liveSessions || []).forEach((s) => {
+      if (s.isDailySession === false) return;
+      if (/^bookmory_/i.test(s.id || '') || s.source === 'bookmory') return;
+      const dateStr = toLocalDateKey(s.date || s.startedAt);
+      if (!dateStr) return;
+      activeDates.add(dateStr);
 
-                    <div className="diary-stat-card p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 shadow-sm">
-                        <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5 mb-1">
-                            <BsController className="w-3.5 h-3.5 text-primary dark:text-emerald-400" />
-                            Gaming Time
-                        </div>
-                        <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                            {sessionError || sessionLoading ? '—' : <AnimatedNumber value={todayStats.gamingMinutes} />}
-                        </div>
-                        <div className="text-[11px] text-gray-400 mt-0.5">minutes</div>
-                    </div>
+      const isBook = s.mediaType
+        ? s.mediaType === 'book'
+        : s.fromPage !== undefined || s.pagesRead !== undefined;
+      if (!isBook) anyGameSessions = true;
 
-                    <div className="diary-stat-card p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 shadow-sm">
-                        <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5 mb-1">
-                            <BsCalendar3 className="w-3.5 h-3.5 text-primary dark:text-emerald-400" />
-                            Activities
-                        </div>
-                        <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                            <AnimatedNumber value={Math.max(0, todayStats.sessionCount)} />
-                        </div>
-                        <div className="text-[11px] text-gray-400 mt-0.5">sessions today</div>
-                    </div>
-                </div>
-            </div>
+      const durationMins = s.durationMinutes ?? s.minutes ?? (s.activeSeconds ? Math.round(s.activeSeconds / 60) : 0);
+      const pages = typeof s.pagesRead === 'number'
+        ? s.pagesRead
+        : s.endPage !== undefined && s.startPage !== undefined
+          ? Math.max(0, Number(s.endPage) - Number(s.startPage))
+          : s.toPage !== undefined && s.fromPage !== undefined
+            ? Math.max(0, Number(s.toPage) - Number(s.fromPage))
+            : 0;
 
-            {/* Quick Navigation Cards */}
-            <div className="mb-8 diary-section-motion">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-3">
-                    Diary Sections
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <NavLink
-                        to="/app/library/books"
-                        className="p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 shadow-sm diary-card-interactive group flex items-center justify-between"
-                    >
-                        <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                                <BsBook className="w-5 h-5" />
-                            </div>
-                            <div>
-                                <div className="font-bold text-gray-900 dark:text-gray-100 text-sm">
-                                    Books Collection
-                                </div>
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                    Browse reading status, pages & reviews
-                                </div>
-                            </div>
-                        </div>
-                        <BsArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                    </NavLink>
+      if (isBook && pages > 0) {
+        totalBookPagesRecent += pages;
+        bookDaysRecent.add(dateStr);
+      }
 
-                    <NavLink
-                        to="/app/library/games"
-                        className="p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 shadow-sm diary-card-interactive group flex items-center justify-between"
-                    >
-                        <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center">
-                                <BsController className="w-5 h-5" />
-                            </div>
-                            <div>
-                                <div className="font-bold text-gray-900 dark:text-gray-100 text-sm">
-                                    Games Backlog
-                                </div>
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                    Track playing titles, platforms & hours
-                                </div>
-                            </div>
-                        </div>
-                        <BsArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                    </NavLink>
+      if (isBook && weekKeySet.has(dateStr)) {
+        weekReadingMinutesByDate.set(dateStr, (weekReadingMinutesByDate.get(dateStr) || 0) + durationMins);
+        weekPagesByDate.set(dateStr, (weekPagesByDate.get(dateStr) || 0) + pages);
+      }
 
-                    <NavLink
-                        to="/app/calendar"
-                        className="p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 shadow-sm diary-card-interactive group flex items-center justify-between"
-                    >
-                        <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                                <BsCalendar3 className="w-5 h-5" />
-                            </div>
-                            <div>
-                                <div className="font-bold text-gray-900 dark:text-gray-100 text-sm">
-                                    Activity Calendar
-                                </div>
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                    Cover-based reading and gaming history
-                                </div>
-                            </div>
-                        </div>
-                        <BsArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                    </NavLink>
+      if (dateStr === todayDateKey) {
+        sessionCount += 1;
+        if (isBook) {
+          readingMinutes += durationMins;
+          pagesLogged += pages;
+        } else {
+          gamingMinutes += durationMins;
+        }
+      }
+    });
 
-                    <NavLink
-                        to="/app/journal"
-                        className="p-4 rounded-2xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 hover:border-gray-300 dark:hover:border-gray-700 shadow-sm diary-card-interactive group flex items-center justify-between"
-                    >
-                        <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                                <BsJournalText className="w-5 h-5" />
-                            </div>
-                            <div>
-                                <div className="font-bold text-gray-900 dark:text-gray-100 text-sm">
-                                    Journal & Notes
-                                </div>
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                    Private reflections and quotes
-                                </div>
-                            </div>
-                        </div>
-                        <BsArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                    </NavLink>
-                </div>
-            </div>
-        </DiaryShell>
-    );
+    const daysWithActive = rawDays.map((day) => ({
+      ...day,
+      active: activeDates.has(day.key),
+    }));
+    const days = daysWithActive.map((day, idx) => ({
+      ...day,
+      connectLeft: idx > 0 && daysWithActive[idx - 1].active,
+      connectRight: idx < daysWithActive.length - 1 && daysWithActive[idx + 1].active,
+    }));
+
+    let weekMinutes = 0;
+    let weekPages = 0;
+    let weekActiveDays = 0;
+    rawDays.forEach((day) => {
+      const m = weekReadingMinutesByDate.get(day.key) || 0;
+      const p = weekPagesByDate.get(day.key) || 0;
+      weekMinutes += m;
+      weekPages += p;
+      if (m > 0 || p > 0) weekActiveDays += 1;
+    });
+
+    // Live current streak computed strictly from daily sessions
+    let streak = 0;
+    if (todayDateKey && activeDates.size > 0) {
+      let cursor = activeDates.has(todayDateKey) ? todayDateKey : shiftDateKey(todayDateKey, -1);
+      while (cursor && activeDates.has(cursor)) {
+        streak += 1;
+        cursor = shiftDateKey(cursor, -1);
+        if (streak > 10_000) break;
+      }
+    }
+
+    // Estimated finish date for first active book
+    let eta = null;
+    const firstActive = activeBooks[0];
+    if (firstActive && Number(firstActive.pages) > 0 && bookDaysRecent.size > 0) {
+      const remaining = Math.max(0, Number(firstActive.pages) - (Number(firstActive.currentPage) || 0));
+      const pagesPerDay = totalBookPagesRecent / Math.max(1, bookDaysRecent.size);
+      if (pagesPerDay > 0 && remaining > 0) {
+        const daysLeft = Math.ceil(remaining / pagesPerDay);
+        const target = new Date();
+        target.setDate(target.getDate() + daysLeft);
+        eta = {
+          label: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(target),
+          pagesPerDay: Math.round(pagesPerDay),
+        };
+      }
+    }
+
+    const completed = allBooks.filter((b) => b.status === 'completed');
+    const sortedFinished = completed
+      .slice()
+      .sort(
+        (a, b) =>
+          Date.parse(b.dateFinished || b.finishedOn || 0) - Date.parse(a.dateFinished || a.finishedOn || 0),
+      );
+
+    return {
+      todayStats: { readingMinutes, pagesLogged, gamingMinutes, sessionCount },
+      weekDays: days,
+      weekSummary: { minutes: weekMinutes, pages: weekPages, activeDays: weekActiveDays },
+      currentStreak: streak,
+      paceEta: eta,
+      lastFinished: sortedFinished[0] || null,
+      hasGamingActivity: anyGameSessions,
+    };
+  }, [liveSessions, todayDateKey, activeBooks, allBooks]);
+
+  const currentYear = Number(String(todayDateKey || '').slice(0, 4)) || new Date().getFullYear();
+  const currentMonthKey = String(todayDateKey || '').slice(0, 7) || `${currentYear}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+  const hasGames = allGames.length > 0 || hasGamingActivity;
+
+  const {
+    monthlyBooks,
+    annualBooks,
+    allTimeBooks,
+    monthlyGames,
+    annualGames,
+    allTimeGames,
+  } = useMemo(() => {
+    const mBooks = buildMonthlyChronicle({
+      books: allBooks,
+      games: allGames,
+      sessions: liveSessions,
+      goals,
+      monthKey: currentMonthKey,
+      scope: 'books',
+      timezone: DEFAULT_TIMEZONE,
+      todayKey: todayDateKey,
+    });
+    const aBooks = buildAnnualChronicle({
+      books: allBooks,
+      games: allGames,
+      sessions: liveSessions,
+      historicalAggregates,
+      goals,
+      year: currentYear,
+      scope: 'books',
+      timezone: DEFAULT_TIMEZONE,
+      todayKey: todayDateKey,
+    });
+    const tBooks = buildAllTimeChronicle({
+      books: allBooks,
+      games: allGames,
+      sessions: liveSessions,
+      historicalAggregates,
+      scope: 'books',
+      timezone: DEFAULT_TIMEZONE,
+      todayKey: todayDateKey,
+    });
+
+    if (!hasGames) {
+      return {
+        monthlyBooks: mBooks,
+        annualBooks: aBooks,
+        allTimeBooks: tBooks,
+        monthlyGames: null,
+        annualGames: null,
+        allTimeGames: null,
+      };
+    }
+
+    return {
+      monthlyBooks: mBooks,
+      annualBooks: aBooks,
+      allTimeBooks: tBooks,
+      monthlyGames: buildMonthlyChronicle({
+        books: allBooks,
+        games: allGames,
+        sessions: liveSessions,
+        goals,
+        monthKey: currentMonthKey,
+        scope: 'games',
+        timezone: DEFAULT_TIMEZONE,
+        todayKey: todayDateKey,
+      }),
+      annualGames: buildAnnualChronicle({
+        books: allBooks,
+        games: allGames,
+        sessions: liveSessions,
+        historicalAggregates,
+        goals,
+        year: currentYear,
+        scope: 'games',
+        timezone: DEFAULT_TIMEZONE,
+        todayKey: todayDateKey,
+      }),
+      allTimeGames: buildAllTimeChronicle({
+        books: allBooks,
+        games: allGames,
+        sessions: liveSessions,
+        historicalAggregates,
+        scope: 'games',
+        timezone: DEFAULT_TIMEZONE,
+        todayKey: todayDateKey,
+      }),
+    };
+  }, [allBooks, allGames, liveSessions, historicalAggregates, goals, currentMonthKey, currentYear, todayDateKey, hasGames]);
+
+  const handleContinueBook = (book) => {
+    startTimer({
+      mediaType: 'book',
+      itemId: getBookStableId(book),
+      itemTitle: book.title,
+      itemAuthor: book.author || '',
+      itemCover: getBookCoverUrl(book, 'M'),
+      fromPage: book.currentPage || 0,
+      totalPages: book.pages || null,
+    });
+  };
+
+  const handleContinueGame = (game) => {
+    startTimer({
+      mediaType: 'game',
+      itemId: String(game.id || game.rawgId || game.title),
+      itemTitle: game.title,
+      itemCover: game.cover || '',
+      fromHours: game.hoursPlayed || 0,
+    });
+  };
+
+  const handleConfirmDeleteBook = async () => {
+    if (!pendingDeleteId || !user?.uid) return;
+    const id = pendingDeleteId;
+    setPendingDeleteId(null);
+    try {
+      await deleteBook(user.uid, id);
+      notify('Book removed from your shelves.');
+    } catch (err) {
+      recordClientError('HomePage.deleteBook', err, { bookId: id });
+      notify(`Could not delete book: ${err?.message || 'Try again.'}`);
+    }
+  };
+
+  const displayName = user?.displayName || (user?.email ? user.email.split('@')[0] : 'Reader');
+  const todayDisplay = sessionError || sessionLoading ? '—' : `${todayStats.readingMinutes} min`;
+  const todayPagesLabel = sessionError || sessionLoading
+    ? '—'
+    : todayStats.pagesLogged > 0
+      ? `${todayStats.pagesLogged} pages`
+      : todayStats.readingMinutes > 0
+        ? 'Timed session'
+        : 'No session yet';
+  const bestStreak = Math.max(currentStreak, Number(allTimeBooks?.totals?.bestStreak?.length) || 0);
+
+  return (
+    <DiaryShell title="My Library" darkMode={darkMode} setDarkMode={setDarkMode}>
+      {/* Greeting Header */}
+      <div className="mb-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm font-medium" style={{ color: 'var(--t-muted)' }}>
+            {getTimeGreeting()}, {displayName}
+          </div>
+          {sessionError ? (
+            <span role="alert" className="text-xs font-semibold" style={{ color: 'var(--t-danger)' }}>
+              Sessions unavailable
+            </span>
+          ) : sessionMetadata?.hasPendingWrites ? (
+            <span className="text-xs font-semibold" style={{ color: 'var(--t-accent)' }} role="status">
+              <BsCloudArrowUp className="inline-block mr-1" />
+              Syncing
+            </span>
+          ) : null}
+        </div>
+        <h1 className="diary-font-head text-[30px] sm:text-[34px] leading-[1.15] font-semibold mt-0.5">
+          Continue reading
+        </h1>
+      </div>
+
+      {/* Tier 1: Continue Reading Carousel + Interactive Preview Bookshelf + Active Games */}
+      <HomeHighlights
+        books={activeBooks}
+        allBooks={allBooks}
+        allGames={allGames}
+        games={activeGames}
+        sessions={liveSessions}
+        loading={loading}
+        onRead={handleContinueBook}
+        onPlay={handleContinueGame}
+        onPeekBook={setPeekBook}
+        activeBookId={peekBook ? getBookStableId(peekBook) : null}
+        showRecentActivity={false}
+      />
+
+      {/* Tier 2 & Tier 3: Reading Pulse, Editorial Almanac, Last Finished & Rewind, Shelf Index, Gaming Pulse */}
+      <HomeAlmanacSection
+        weekDays={weekDays}
+        currentStreak={currentStreak}
+        bestStreak={bestStreak}
+        todayDisplay={todayDisplay}
+        todayPagesLabel={todayPagesLabel}
+        todayMinutes={todayStats.readingMinutes}
+        dailyGoalMinutes={goals.dailyMinutes}
+        weekSummary={weekSummary}
+        paceEta={paceEta}
+        monthlyBooks={monthlyBooks}
+        annualBooks={annualBooks}
+        allTimeBooks={allTimeBooks}
+        monthlyGames={monthlyGames}
+        annualGames={annualGames}
+        allTimeGames={allTimeGames}
+        hasGames={hasGames}
+        goals={goals}
+        lastFinished={lastFinished}
+        sessionUnavailable={Boolean(sessionError || sessionLoading)}
+        currentYear={currentYear}
+      />
+
+      {/* Tier 4: Continuity & Recent Log */}
+      <HomeRecentActivity
+        books={allBooks}
+        games={allGames}
+        sessions={liveSessions}
+        loading={loading}
+      />
+
+      <BookQuickPeekSheet
+        book={peekBook}
+        isOpen={Boolean(peekBook)}
+        onClose={() => setPeekBook(null)}
+        onStartReading={handleContinueBook}
+        onEdit={(book) => navigate(`/app/library/books?edit=${encodeURIComponent(getBookStableId(book))}`)}
+        onDelete={(id) => setPendingDeleteId(id)}
+      />
+
+      <DiaryConfirmSheet
+        isOpen={Boolean(pendingDeleteId)}
+        title="Delete this book?"
+        message="This will remove the book from your personal shelves."
+        confirmLabel="Delete book"
+        destructive
+        onConfirm={handleConfirmDeleteBook}
+        onCancel={() => setPendingDeleteId(null)}
+      />
+    </DiaryShell>
+  );
 }
 
 HomePage.propTypes = {
-    darkMode: PropTypes.bool.isRequired,
-    setDarkMode: PropTypes.func.isRequired,
+  darkMode: PropTypes.bool.isRequired,
+  setDarkMode: PropTypes.func.isRequired,
 };

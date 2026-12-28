@@ -1,8 +1,115 @@
 import { RAWG_API_KEY } from './config';
+import { fetchWithTimeout } from './fetchWithTimeout.js';
 
 const RAWG_BASE_URL = 'https://api.rawg.io/api';
 const WIKI_API_URL = 'https://en.wikipedia.org/w/api.php';
 const CHEAPSHARK_API_URL = 'https://www.cheapshark.com/api/1.0/games';
+
+const MAX_CACHE_ENTRIES = 60;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+const responseCache = new Map();
+const inFlightRequests = new Map();
+
+function createAbortError() {
+    if (typeof DOMException !== 'undefined') {
+        return new DOMException('The operation was aborted.', 'AbortError');
+    }
+    const err = new Error('The operation was aborted.');
+    err.name = 'AbortError';
+    return err;
+}
+
+function getCachedValue(key) {
+    const entry = responseCache.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+        responseCache.delete(key);
+        return undefined;
+    }
+    responseCache.delete(key);
+    responseCache.set(key, entry);
+    return entry.value;
+}
+
+function setCachedValue(key, value) {
+    if (responseCache.has(key)) {
+        responseCache.delete(key);
+    } else if (responseCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = responseCache.keys().next().value;
+        if (oldestKey !== undefined) responseCache.delete(oldestKey);
+    }
+    responseCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+function raceWithSignal(promise, signal) {
+    if (!signal) return promise;
+    if (signal.aborted) {
+        return Promise.reject(signal.reason || createAbortError());
+    }
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            reject(signal.reason || createAbortError());
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+            (value) => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            },
+            (err) => {
+                signal.removeEventListener('abort', onAbort);
+                reject(err);
+            }
+        );
+    });
+}
+
+function runCachedRequest(cacheKey, fetcher, options = {}) {
+    const signal = options?.signal;
+    if (signal?.aborted) {
+        return Promise.reject(signal.reason || createAbortError());
+    }
+
+    const cached = getCachedValue(cacheKey);
+    if (cached !== undefined) {
+        return Promise.resolve(cached);
+    }
+
+    if (inFlightRequests.has(cacheKey)) {
+        return raceWithSignal(inFlightRequests.get(cacheKey), signal);
+    }
+
+    if (signal) {
+        return fetcher(signal).then((result) => {
+            if (!signal.aborted && result?.cacheable !== false) {
+                setCachedValue(cacheKey, result.value);
+            }
+            return result.value;
+        });
+    }
+
+    const requestPromise = fetcher(undefined)
+        .then((result) => {
+            if (result?.cacheable !== false) {
+                setCachedValue(cacheKey, result.value);
+            }
+            return result.value;
+        })
+        .finally(() => {
+            if (inFlightRequests.get(cacheKey) === requestPromise) {
+                inFlightRequests.delete(cacheKey);
+            }
+        });
+
+    inFlightRequests.set(cacheKey, requestPromise);
+    return requestPromise;
+}
+
+export function clearRawgCache() {
+    responseCache.clear();
+    inFlightRequests.clear();
+}
 
 const PLATFORM_CATEGORY_MAP = [
     { pattern: /windows games|personal computer games|macos games|linux games|dos games/i, name: 'PC' },
@@ -109,12 +216,12 @@ function parseWikiGamePage(page) {
     };
 }
 
-async function searchWikipediaGames(query, pageSize = 15) {
+async function searchWikipediaGames(query, pageSize = 15, signal) {
     const url = `${WIKI_API_URL}?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(
         query.trim() + ' video game'
     )}&gsrlimit=${pageSize}&prop=pageimages|description|categories&piprop=thumbnail|original&pithumbsize=600&pilicense=any&cllimit=30&clshow=!hidden`;
 
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, { signal, timeoutMs: 8000 });
     if (!res.ok) return [];
     const data = await res.json();
     const pages = data.query?.pages ? Object.values(data.query.pages) : [];
@@ -131,9 +238,9 @@ async function searchWikipediaGames(query, pageSize = 15) {
     return list.map(item => item.game);
 }
 
-async function searchCheapSharkGames(query, limit = 8) {
+async function searchCheapSharkGames(query, limit = 8, signal) {
     const url = `${CHEAPSHARK_API_URL}?title=${encodeURIComponent(query.trim())}&limit=${limit}`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, { signal, timeoutMs: 8000 });
     if (!res.ok) return [];
     const data = await res.json();
     if (!Array.isArray(data)) return [];
@@ -164,105 +271,141 @@ async function searchCheapSharkGames(query, limit = 8) {
  * @param {number} [pageSize=15] Results per page
  * @returns {Promise<Array<Object>>} Normalized game list
  */
-export async function searchGames(query, page = 1, pageSize = 15) {
+export async function searchGames(query, page = 1, pageSize = 15, options = {}) {
     if (!query || !query.trim()) return [];
 
-    // 1. Try RAWG first if API key is present
-    if (RAWG_API_KEY) {
-        try {
-            const url = new URL(`${RAWG_BASE_URL}/games`);
-            url.searchParams.set('key', RAWG_API_KEY);
-            url.searchParams.set('search', query.trim());
-            url.searchParams.set('page', String(page));
-            url.searchParams.set('page_size', String(pageSize));
+    const normalizedQuery = query.trim().toLowerCase();
+    const cacheKey = `search:${normalizedQuery}:${page}:${pageSize}`;
 
-            const res = await fetch(url.toString());
-            if (res.ok) {
-                const data = await res.json();
-                const results = data.results || [];
-                if (results.length > 0) {
-                    return results.map(g => ({
-                        rawgId: g.id,
-                        title: g.name,
-                        cover: g.background_image || '',
-                        released: g.released || '',
-                        genres: (g.genres || []).map(genre => genre.name),
-                        platforms: (g.platforms || []).map(p => p.platform?.name).filter(Boolean),
-                        metacritic: g.metacritic || null,
-                        communityRating: g.rating || null,
-                    }));
+    return runCachedRequest(
+        cacheKey,
+        async (signal) => {
+            // 1. Try RAWG first if API key is present
+            if (RAWG_API_KEY) {
+                try {
+                    const url = new URL(`${RAWG_BASE_URL}/games`);
+                    url.searchParams.set('key', RAWG_API_KEY);
+                    url.searchParams.set('search', query.trim());
+                    url.searchParams.set('page', String(page));
+                    url.searchParams.set('page_size', String(pageSize));
+
+                    const res = await fetchWithTimeout(url.toString(), { signal, timeoutMs: 8000 });
+                    if (res.ok) {
+                        const data = await res.json();
+                        const results = data.results || [];
+                        if (results.length > 0) {
+                            return {
+                                value: results.map(g => ({
+                                    rawgId: g.id,
+                                    title: g.name,
+                                    cover: g.background_image || '',
+                                    released: g.released || '',
+                                    genres: (g.genres || []).map(genre => genre.name),
+                                    platforms: (g.platforms || []).map(p => p.platform?.name).filter(Boolean),
+                                    metacritic: g.metacritic || null,
+                                    communityRating: g.rating || null,
+                                })),
+                                cacheable: true,
+                            };
+                        }
+                    }
+                } catch (err) {
+                    if (signal?.aborted || (err?.name === 'AbortError' && err?.code !== 'ETIMEDOUT')) {
+                        throw err;
+                    }
+                    console.warn('RAWG API search failed, falling back to free game search:', err);
                 }
             }
-        } catch (err) {
-            console.warn('RAWG API search failed, falling back to free game search:', err);
-        }
-    }
 
-    // 2. Zero-API-key parallel search via Wikipedia Video Games API + CheapShark API
-    const [wikiSettled, csSettled] = await Promise.allSettled([
-        searchWikipediaGames(query, pageSize),
-        searchCheapSharkGames(query, 8),
-    ]);
+            // 2. Zero-API-key parallel search via Wikipedia Video Games API + CheapShark API
+            const [wikiSettled, csSettled] = await Promise.allSettled([
+                searchWikipediaGames(query, pageSize, signal),
+                searchCheapSharkGames(query, 8, signal),
+            ]);
 
-    const wikiResults = wikiSettled.status === 'fulfilled' ? wikiSettled.value : [];
-    const csResults = csSettled.status === 'fulfilled' ? csSettled.value : [];
-
-    const mergedMap = new Map();
-
-    for (const game of wikiResults) {
-        const key = normalizeKey(game.title);
-        if (!key) continue;
-        if (!mergedMap.has(key)) {
-            mergedMap.set(key, { ...game });
-        }
-    }
-
-    for (const csGame of csResults) {
-        const key = normalizeKey(csGame.title);
-        if (!key) continue;
-        if (mergedMap.has(key)) {
-            const existing = mergedMap.get(key);
-            if (!existing.cover && csGame.cover) {
-                existing.cover = csGame.cover;
+            if (signal?.aborted) {
+                throw signal.reason || createAbortError();
             }
-        } else {
-            mergedMap.set(key, csGame);
-        }
-    }
 
-    return Array.from(mergedMap.values()).slice(0, pageSize);
+            const allRejected =
+                wikiSettled.status === 'rejected' && csSettled.status === 'rejected';
+
+            const wikiResults = wikiSettled.status === 'fulfilled' ? wikiSettled.value : [];
+            const csResults = csSettled.status === 'fulfilled' ? csSettled.value : [];
+
+            const mergedMap = new Map();
+
+            for (const game of wikiResults) {
+                const key = normalizeKey(game.title);
+                if (!key) continue;
+                if (!mergedMap.has(key)) {
+                    mergedMap.set(key, { ...game });
+                }
+            }
+
+            for (const csGame of csResults) {
+                const key = normalizeKey(csGame.title);
+                if (!key) continue;
+                if (mergedMap.has(key)) {
+                    const existing = mergedMap.get(key);
+                    if (!existing.cover && csGame.cover) {
+                        existing.cover = csGame.cover;
+                    }
+                } else {
+                    mergedMap.set(key, csGame);
+                }
+            }
+
+            return {
+                value: Array.from(mergedMap.values()).slice(0, pageSize),
+                cacheable: !allRejected,
+            };
+        },
+        options
+    );
 }
 
 /**
  * Fetches full details for a game from RAWG.
  *
  * @param {number|string} rawgId The RAWG game ID
+ * @param {object} [options] Optional request options (e.g. { signal })
  * @returns {Promise<Object>} Detailed game info
  */
-export async function getGameDetails(rawgId) {
+export async function getGameDetails(rawgId, options = {}) {
     if (!rawgId) throw new Error('Game ID is required');
     if (!RAWG_API_KEY) {
         throw new Error('RAWG_API_KEY is not set. Add VITE_RAWG_API_KEY to your .env file.');
     }
 
-    const url = `${RAWG_BASE_URL}/games/${rawgId}?key=${RAWG_API_KEY}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-        throw new Error(`Failed to fetch game details (${res.status}): ${res.statusText}`);
-    }
+    const cacheKey = `details:${String(rawgId)}`;
+    return runCachedRequest(
+        cacheKey,
+        async (signal) => {
+            const url = `${RAWG_BASE_URL}/games/${rawgId}?key=${RAWG_API_KEY}`;
+            const res = await fetchWithTimeout(url, { signal, timeoutMs: 8000 });
+            if (!res.ok) {
+                throw new Error(`Failed to fetch game details (${res.status}): ${res.statusText}`);
+            }
 
-    const data = await res.json();
-    return {
-        rawgId: data.id,
-        title: data.name,
-        description: data.description_raw || data.description || '',
-        cover: data.background_image || '',
-        released: data.released || '',
-        genres: (data.genres || []).map(g => g.name),
-        platforms: (data.platforms || []).map(p => p.platform?.name).filter(Boolean),
-        developers: (data.developers || []).map(d => d.name),
-        publishers: (data.publishers || []).map(p => p.name),
-        metacritic: data.metacritic || null,
-        website: data.website || '',
-    };
+            const data = await res.json();
+            return {
+                value: {
+                    rawgId: data.id,
+                    title: data.name,
+                    description: data.description_raw || data.description || '',
+                    cover: data.background_image || '',
+                    released: data.released || '',
+                    genres: (data.genres || []).map(g => g.name),
+                    platforms: (data.platforms || []).map(p => p.platform?.name).filter(Boolean),
+                    developers: (data.developers || []).map(d => d.name),
+                    publishers: (data.publishers || []).map(p => p.name),
+                    metacritic: data.metacritic || null,
+                    website: data.website || '',
+                },
+                cacheable: true,
+            };
+        },
+        options
+    );
 }

@@ -43,9 +43,10 @@ const Hero = () => {
                             height="128"
                             fetchPriority="high"
                             loading="eager"
-                            decoding="sync"
+                            decoding="async"
                             onError={(e) => {
-                                e.target.src = 'https://ui-avatars.com/api/?name=Ralph+Dulla&background=random';
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = 'https://ui-avatars.com/api/?name=Ralph+Dulla&background=random';
                             }}
                         />
                     </div>
@@ -59,8 +60,8 @@ const Hero = () => {
                         <p className="text-lg text-secondary dark:text-gray-400 font-medium mt-2">
                             Computer Science Student & Developer
                         </p>
-                        {steam && (steam.onlineState === 'in-game' || steam.onlineState === 'online') && (
-                            <div className="mt-3 flex justify-center md:justify-start">
+                        <div className="mt-3 min-h-[28px] flex justify-center md:justify-start">
+                            {steam && (steam.onlineState === 'in-game' || steam.onlineState === 'online') && (
                                 <a
                                     href={steam.profileUrl || 'https://steamcommunity.com/profiles/76561198417375364/'}
                                     target="_blank"
@@ -82,8 +83,8 @@ const Hero = () => {
                                         <span>Online on Steam</span>
                                     )}
                                 </a>
-                            </div>
-                        )}
+                            )}
+                        </div>
                     </div>
 
                     <div className="flex flex-wrap gap-y-8 gap-x-6 justify-center md:justify-start items-center">
@@ -105,8 +106,9 @@ const Hero = () => {
                         {/* Action Buttons Group */}
                         <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 items-center md:items-start w-full sm:w-auto font-medium">
                             <button
+                                type="button"
                                 onClick={scrollToProjects}
-                                className="min-h-[44px] px-3 py-2 text-sm text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 transition-all cursor-pointer border-b border-transparent hover:border-primary dark:hover:border-gray-100 inline-flex items-center"
+                                className="min-h-[44px] px-3 py-2 text-sm text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 transition-colors cursor-pointer border-b border-transparent hover:border-primary dark:hover:border-gray-100 inline-flex items-center"
                             >
                                 View My Work ↓
                             </button>
@@ -114,7 +116,7 @@ const Hero = () => {
                             <a
                                 href="/assets/RalphDulla_Resume.pdf"
                                 download
-                                className="min-h-[44px] px-3 py-2 text-sm text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 transition-all cursor-pointer inline-flex items-center gap-2 border-b border-transparent hover:border-primary dark:hover:border-gray-100"
+                                className="min-h-[44px] px-3 py-2 text-sm text-secondary dark:text-gray-400 hover:text-primary dark:hover:text-gray-100 transition-colors cursor-pointer inline-flex items-center gap-2 border-b border-transparent hover:border-primary dark:hover:border-gray-100"
                             >
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />

@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import PropTypes from 'prop-types';
 import { Icons } from './Icons';
 import fallbackBooks, { statusConfig } from '../../data/books';
+import { resolveBookRealCover } from './realCoversRegistry';
+import { normalizeOpenLibraryCoverUrl } from './bookSpinePalette';
+import { hasImageFailed, markImageFailed } from '../../lib/imageCache';
 
 export const Stars = ({ rating }) => {
     if (!rating) return <span className="text-xs text-gray-400">—</span>;
@@ -27,7 +30,9 @@ const BookCard = ({ book, onClick }) => {
         color: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
         barColor: 'bg-blue-500'
     };
-    const coverSrc = book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : '');
+    const curatedCover = resolveBookRealCover(book);
+    const rawCover = curatedCover || book.cover || (book.coverId ? `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` : '');
+    const coverSrc = curatedCover || normalizeOpenLibraryCoverUrl(rawCover);
     const rawGenres = (Array.isArray(book.genres) && book.genres.length > 0)
         ? book.genres
         : (Array.isArray(book.tags) && book.tags.length > 0)
@@ -63,6 +68,8 @@ const BookCard = ({ book, onClick }) => {
         }
     };
 
+    const showCover = Boolean(coverSrc) && !imageError && !hasImageFailed(coverSrc);
+
     return (
         <div
             onClick={handleClick}
@@ -70,16 +77,22 @@ const BookCard = ({ book, onClick }) => {
             tabIndex={0}
             role="button"
             aria-label={`View details for ${book.title} by ${book.author}`}
-            className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden shadow-sm hover:-translate-y-1 transition-transform duration-300 motion-reduce:transition-none cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
             <div className="relative w-full aspect-[2/3] bg-gray-100 dark:bg-gray-800 overflow-hidden">
-                {coverSrc && !imageError ? (
+                {showCover ? (
                     <img
                         src={coverSrc}
                         alt={book.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 motion-reduce:transition-none"
                         loading="lazy"
-                        onError={() => setImageError(true)}
+                        onError={() => { markImageFailed(coverSrc); setImageError(true); }}
+                        onLoad={(e) => {
+                            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                                markImageFailed(coverSrc);
+                                setImageError(true);
+                            }
+                        }}
                     />
                 ) : (
                     <div className="w-full h-full flex items-center justify-center p-4">
@@ -98,7 +111,10 @@ const BookCard = ({ book, onClick }) => {
                 <p className="text-xs text-secondary dark:text-gray-400 truncate mt-0.5">{book.author}</p>
                 <div className="mt-1.5"><Stars rating={book.rating} /></div>
                 <div className="mt-2 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                    <div className={`h-full rounded-full ${config.barColor}`} style={{ width: `${book.progress || 0}%` }} />
+                    <div
+                        className={`h-full w-full origin-left rounded-full ${config.barColor}`}
+                        style={{ transform: `scaleX(${Math.min(100, Math.max(0, Number(book.progress) || 0)) / 100})` }}
+                    />
                 </div>
                 <div className="flex flex-wrap gap-1 mt-2">
                     {visibleGenres.map(g => (

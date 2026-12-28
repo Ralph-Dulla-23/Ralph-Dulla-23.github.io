@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 
 const source = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8');
 
-test('header has no permanent sync dot and retains backup, theme, portfolio and sign out', () => {
+test('header has no permanent sync dot and shell + settings retain backup, theme, portfolio and sign out', () => {
   const shell = source('components/diary/DiaryShell.jsx');
+  const settings = source('pages/app/SettingsPage.jsx');
+  const combined = shell + '\n' + settings;
   assert.doesNotMatch(shell, /bg-emerald-500 inline-block animate-pulse/);
-  assert.match(shell, /aria-label="Open diary menu"|Close diary menu/);
-  for (const required of ['handleBackup', 'setDarkMode', '/portfolio', 'handleLogout']) assert.ok(shell.includes(required));
+  for (const required of ['handleBackup', 'setDiaryTheme', '/portfolio', 'handleLogout']) assert.ok(combined.includes(required));
 });
 
 test('diary main pages do not advertise Live Sync', () => {

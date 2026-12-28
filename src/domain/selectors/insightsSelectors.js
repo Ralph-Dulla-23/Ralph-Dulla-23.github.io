@@ -46,18 +46,29 @@ export function filterSessionsByTimeRange(sessions, timeRange = 'all', timeZone 
  * 
  * @param {Array<Object>} books
  * @param {Array<Object>} sessions
- * @param {'month'|'year'|'all'} [timeRange='all']
+ * @param {'month'|'year'|'all'|'custom'} [timeRange='all']
  * @param {string} [timeZone=DEFAULT_TIMEZONE]
+ * @param {Object} [custom={}]
+ * @param {Array<Object>} [prefilteredSessions]
  * @returns {Object}
  */
-export function calculateBookInsights(books = [], sessions = [], timeRange = 'all', timeZone = DEFAULT_TIMEZONE, custom = {}) {
+export function calculateBookInsights(
+    books = [],
+    sessions = [],
+    timeRange = 'all',
+    timeZone = DEFAULT_TIMEZONE,
+    custom = {},
+    prefilteredSessions
+) {
     const safeBooks = Array.isArray(books) ? books : [];
     const bookMap = new Map();
     safeBooks.forEach((b) => {
         if (b && b.id) bookMap.set(String(b.id), b);
     });
 
-    const filteredSessions = filterSessionsByTimeRange(sessions, timeRange, timeZone, custom);
+    const filteredSessions = Array.isArray(prefilteredSessions)
+        ? prefilteredSessions
+        : filterSessionsByTimeRange(sessions, timeRange, timeZone, custom);
 
     let totalReadingMinutes = 0;
     let totalPagesRead = 0;
@@ -117,18 +128,29 @@ export function calculateBookInsights(books = [], sessions = [], timeRange = 'al
  * 
  * @param {Array<Object>} games
  * @param {Array<Object>} sessions
- * @param {'month'|'year'|'all'} [timeRange='all']
+ * @param {'month'|'year'|'all'|'custom'} [timeRange='all']
  * @param {string} [timeZone=DEFAULT_TIMEZONE]
+ * @param {Object} [custom={}]
+ * @param {Array<Object>} [prefilteredSessions]
  * @returns {Object}
  */
-export function calculateGameInsights(games = [], sessions = [], timeRange = 'all', timeZone = DEFAULT_TIMEZONE, custom = {}) {
+export function calculateGameInsights(
+    games = [],
+    sessions = [],
+    timeRange = 'all',
+    timeZone = DEFAULT_TIMEZONE,
+    custom = {},
+    prefilteredSessions
+) {
     const safeGames = Array.isArray(games) ? games : [];
     const gameMap = new Map();
     safeGames.forEach((g) => {
         if (g && g.id) gameMap.set(String(g.id), g);
     });
 
-    const filteredSessions = filterSessionsByTimeRange(sessions, timeRange, timeZone, custom);
+    const filteredSessions = Array.isArray(prefilteredSessions)
+        ? prefilteredSessions
+        : filterSessionsByTimeRange(sessions, timeRange, timeZone, custom);
 
     let verifiedSessionMinutes = 0;
 

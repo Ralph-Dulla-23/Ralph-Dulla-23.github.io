@@ -54,7 +54,7 @@ const Projects = () => {
                 {projects.map((project, index) => (
                     <div
                         key={index}
-                        className="group block p-6 rounded-lg bg-white dark:bg-gray-900 border border-border dark:border-gray-800 transition-all duration-200 shadow-sm hover:shadow-md dark:shadow-none hover:-translate-y-0.5"
+                        className="group block p-6 rounded-lg bg-white dark:bg-gray-900 border border-border dark:border-gray-800 transition-transform duration-200 motion-reduce:transition-none shadow-sm dark:shadow-none hover:-translate-y-0.5"
                     >
                         <div className="flex justify-between items-start mb-4">
                             <h3 className="text-lg font-display font-medium text-primary dark:text-gray-100">

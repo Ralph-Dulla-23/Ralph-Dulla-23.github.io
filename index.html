@@ -6,25 +6,34 @@
   <script>
     (function () {
       try {
+        var isDiaryRoute =
+          window.location.pathname.indexOf('/app') === 0 ||
+          window.location.hash.indexOf('#/app') === 0 ||
+          Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+        var diaryTheme = localStorage.getItem('diary_theme_v1');
         var theme = localStorage.getItem('theme');
-        var isDark = theme === 'dark' || (!theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var isDark = isDiaryRoute
+          ? (!diaryTheme || diaryTheme === 'night')
+          : (theme === 'dark' || (!theme && window.matchMedia('(prefers-color-scheme: dark)').matches));
+        if (isDiaryRoute && diaryTheme) {
+          document.documentElement.dataset.diaryTheme = diaryTheme;
+        }
         if (isDark) {
           document.documentElement.classList.add('dark');
-          document.documentElement.style.backgroundColor = '#030712';
+          document.documentElement.style.backgroundColor = isDiaryRoute ? '#1F1512' : '#030712';
         } else {
           document.documentElement.classList.remove('dark');
-          document.documentElement.style.backgroundColor = '#f9f9f9';
+          document.documentElement.style.backgroundColor = isDiaryRoute
+            ? (diaryTheme === 'pop' ? '#FFE58A' : '#F6EEDF')
+            : '#f9f9f9';
         }
       } catch (e) {}
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="/assets/images/RD.svg" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description"
     content="Ralph Dulla — Computer Science Student & Developer. Portfolio showcasing projects, skills, and experience." />
-
-  <!-- Preload the LCP hero image so the browser fetches it immediately -->
-  <link rel="preload" as="image" href="/assets/images/PFP.webp" fetchpriority="high" />
 
   <title>Ralph Dulla — Developer Portfolio</title>
 </head>
