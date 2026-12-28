@@ -30,6 +30,105 @@ import {
 } from '../../lib/db';
 
 const SpineStudioSheet = lazy(() => import('../../components/library/SpineStudioSheet'));
+
+const BOOK_FORMAT_LABELS = Object.freeze({
+  paperbook: 'Paperback',
+  paperback: 'Paperback',
+  hardcover: 'Hardcover',
+  hardback: 'Hardcover',
+  ebook: 'E-book',
+  audiobook: 'Audiobook',
+});
+
+const CURRENCY_SYMBOLS = Object.freeze({
+  PHP: '₱',
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+  KRW: '₩',
+});
+
+function isSyntheticBookmorySession(s) {
+  if (!s) return true;
+  return (
+    s.isDailySession === false ||
+    s.source === 'bookmory' ||
+    s.source === 'import_aggregate' ||
+    /^bookmory_/i.test(String(s.id || ''))
+  );
+}
+
+function formatSessionDuration(sess) {
+  const seconds = Number(sess?.activeSeconds) || Number(sess?.durationSeconds) || 0;
+  const fallbackMinutes = Number(sess?.minutes) || 0;
+  const totalMinutes = seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : Math.round(fallbackMinutes);
+  if (totalMinutes <= 0) return null;
+  if (totalMinutes >= 60) {
+    const hours = Math.floor(totalMinutes / 60);
+    const rem = totalMinutes % 60;
+    return rem > 0 ? `${hours}h ${rem}m` : `${hours}h`;
+  }
+  return `${totalMinutes} min`;
+}
+
+function formatBookFormat(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  const key = cleaned.toLowerCase().replace(/[\s_-]+/g, '');
+  if (BOOK_FORMAT_LABELS[key]) return BOOK_FORMAT_LABELS[key];
+  return cleaned
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function formatPurchaseAmount(amount, currency) {
+  if (amount === null || amount === undefined || amount === '') return '';
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return '';
+  const hasDecimals = Math.abs(num % 1) > 0.0001;
+  const formatted = num.toLocaleString('en-US', {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+  const code = String(currency || '').trim();
+  if (!code) return formatted;
+  const symbol = CURRENCY_SYMBOLS[code.toUpperCase()];
+  if (symbol) return `${symbol}${formatted}`;
+  if (code.length === 1) return `${code}${formatted}`;
+  return `${code.toUpperCase()} ${formatted}`;
+}
+
+function getAttemptStatusMeta(status) {
+  const normalized = String(status || '').toLowerCase();
+  if (normalized === 'completed' || normalized === 'finished') {
+    return {
+      label: 'Completed',
+      style: { background: 'var(--t-accent)', color: 'var(--t-on-accent)' },
+    };
+  }
+  if (normalized === 'abandoned' || normalized === 'dropped') {
+    return {
+      label: 'Dropped',
+      style: {
+        background: 'var(--t-danger-bg)',
+        color: 'var(--t-danger)',
+        border: '1px solid var(--t-danger-border)',
+      },
+    };
+  }
+  if (normalized === 'paused') {
+    return {
+      label: 'Paused',
+      style: { background: 'rgba(127, 110, 95, 0.18)', color: 'var(--t-ink)' },
+    };
+  }
+  return {
+    label: 'In Progress',
+    style: { background: 'rgba(127, 110, 95, 0.18)', color: 'var(--t-ink)' },
+  };
+}
 import { useDiarySessions } from '../../hooks/useDiarySessions';
 // Retained temporarily as deprecated adapter reference for backwards compatibility (DIARY_STABILIZATION_IMPLEMENTATION.md Section 6):
 // ReadingTimerModal is superseded by unified useTimer().startTimer() and ActivityTimerReviewModal.
@@ -85,6 +184,8 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
     () => (user?.uid ? getCachedJournalEntries(user.uid) : null) || [],
   );
   const [sessions, setSessions] = useState([]);
+  const [attempts, setAttempts] = useState([]);
+  const [loadedAttemptsBookId, setLoadedAttemptsBookId] = useState(null);
   const [loadingNotes, setLoadingNotes] = useState(true);
   const [loadingSessions, setLoadingSessions] = useState(true);
 
@@ -96,10 +197,10 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
   const displaySessions = useMemo(() => {
     const map = new Map();
     (sessions || []).forEach((s) => {
-      if (s && s.id) map.set(String(s.id), s);
+      if (s && s.id && !isSyntheticBookmorySession(s)) map.set(String(s.id), s);
     });
     (canonicalSessions || []).forEach((s) => {
-      if (s && s.id) map.set(String(s.id), s);
+      if (s && s.id && !isSyntheticBookmorySession(s)) map.set(String(s.id), s);
     });
     return filterDeletedSessions(Array.from(map.values())).sort((a, b) =>
       String(b.startedAt || b.date || '').localeCompare(String(a.startedAt || a.date || '')),
@@ -107,6 +208,17 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
   }, [sessions, canonicalSessions]);
 
   const bookId = book?.id;
+  const loadingAttempts = Boolean(user && bookId && loadedAttemptsBookId !== bookId);
+  const sortedAttempts = useMemo(() => {
+    const list = loadedAttemptsBookId === bookId ? attempts : [];
+    return [...list].sort((a, b) => {
+      const ordDiff = (Number(a?.ordinal) || 0) - (Number(b?.ordinal) || 0);
+      if (ordDiff !== 0) return ordDiff;
+      return String(a?.startedOn || a?.completedOn || '').localeCompare(
+        String(b?.startedOn || b?.completedOn || ''),
+      );
+    });
+  }, [attempts, loadedAttemptsBookId, bookId]);
   const linkedJournalNotes = useMemo(() => {
     if (!bookId) return [];
     const targetIds = new Set([String(bookId), String(id || '')]);
@@ -172,6 +284,35 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
       active = false;
     };
   }, [user, book?.id]);
+
+  useEffect(() => {
+    if (!user || !bookId) return undefined;
+
+    let active = true;
+    (async () => {
+      try {
+        const repo = getDiaryRepository(user.uid);
+        const fetched =
+          repo && typeof repo.getAttemptsForItem === 'function'
+            ? await repo.getAttemptsForItem(bookId)
+            : [];
+        if (active) {
+          setAttempts(Array.isArray(fetched) ? fetched : []);
+          setLoadedAttemptsBookId(bookId);
+        }
+      } catch (err) {
+        recordClientError('BookDetailPage.loadAttempts', err, { bookId });
+        if (active) {
+          setAttempts([]);
+          setLoadedAttemptsBookId(bookId);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user, bookId]);
 
   const initialShelf = user?.uid ? getCachedPublicShelf(user.uid) : null;
   const [isPublished, setIsPublished] = useState(() =>
@@ -368,6 +509,25 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
       ['running', 'paused'].includes(activeTimer?.state),
   );
 
+  const publisherText = String(book.publisher || '').trim();
+  const publicationDateText = String(book.publicationDate || '').trim();
+  const formattedBookFormat = formatBookFormat(book.bookFormat);
+  const isWishlist = book.wishlist === true;
+  const editionFields = [
+    publisherText ? { label: 'Publisher', value: publisherText } : null,
+    publicationDateText ? { label: 'Published', value: publicationDateText } : null,
+    formattedBookFormat ? { label: 'Format', value: formattedBookFormat } : null,
+  ].filter(Boolean);
+  const validPurchases = (Array.isArray(book.purchases) ? book.purchases : []).filter(
+    (p) =>
+      p &&
+      (String(p.store || '').trim() ||
+        (p.amount !== null && p.amount !== undefined && p.amount !== '') ||
+        String(p.date || '').trim() ||
+        String(p.memo || '').trim()),
+  );
+  const hasEditionMetadata = editionFields.length > 0 || isWishlist;
+
   return (
     <DiaryShell title={book.title} darkMode={darkMode} setDarkMode={setDarkMode}>
       {/* Action Bar (DiaryShell header provides the unified Back button) */}
@@ -545,7 +705,7 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
           { id: 'overview', label: <>Overview</> },
           { id: 'sessions', label: <>Sessions ({displaySessions.length})</> },
           { id: 'notes', label: <>Notes &amp; Quotes ({linkedJournalNotes.length + (privateNotes ? 1 : 0)})</> },
-          { id: 'attempts', label: <>Attempts</> },
+          { id: 'attempts', label: <>Attempts{sortedAttempts.length > 0 ? ` (${sortedAttempts.length})` : ''}</> },
         ].map((tab) => {
           const selected = activeTab === tab.id;
           return (
@@ -586,6 +746,83 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
               <p className="text-xs font-semibold mt-0.5 truncate">{book.isbn || book.olKey || 'Standard'}</p>
             </div>
           </div>
+
+          {hasEditionMetadata && (
+            <div className="pt-4 space-y-3" style={{ borderTop: '1px solid var(--t-line-color)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--t-muted)' }}>
+                  Edition &amp; Ownership
+                </p>
+                {isWishlist && (
+                  <span
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider"
+                    style={{
+                      background: 'var(--t-surface)',
+                      color: 'var(--t-accent)',
+                      border: '1px solid var(--t-line-color)',
+                    }}
+                  >
+                    Wishlist
+                  </span>
+                )}
+              </div>
+              {editionFields.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                  {editionFields.map((item) => (
+                    <div key={item.label} className="min-w-0">
+                      <p className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--t-muted)' }}>
+                        {item.label}
+                      </p>
+                      <p className="text-xs font-semibold mt-0.5 truncate" style={{ color: 'var(--t-ink)' }}>
+                        {item.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {validPurchases.length > 0 && (
+            <div className="pt-4" style={{ borderTop: '1px solid var(--t-line-color)' }}>
+              <p className="text-[11px] uppercase tracking-wider mb-2" style={{ color: 'var(--t-muted)' }}>
+                Purchases
+              </p>
+              <div className="space-y-2">
+                {validPurchases.map((purchase, idx) => {
+                  const amountLabel = formatPurchaseAmount(purchase.amount, purchase.currency);
+                  const storeLabel = String(purchase.store || '').trim() || 'Purchase';
+                  const subParts = [
+                    String(purchase.date || '').trim(),
+                    String(purchase.memo || '').trim(),
+                  ].filter(Boolean);
+                  return (
+                    <div
+                      key={purchase.id || `purchase-${idx}`}
+                      className="px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 text-xs"
+                      style={{ background: 'var(--t-surface)', border: '1px solid var(--t-line-color)' }}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold truncate" style={{ color: 'var(--t-ink)' }}>
+                          {storeLabel}
+                        </p>
+                        {subParts.length > 0 && (
+                          <p className="text-[11px] mt-0.5 diary-tabular truncate" style={{ color: 'var(--t-muted)' }}>
+                            {subParts.join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      {amountLabel && (
+                        <span className="font-bold diary-tabular shrink-0" style={{ color: 'var(--t-accent)' }}>
+                          {amountLabel}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {Array.isArray(book.customShelves) && book.customShelves.length > 0 && (
             <div className="pt-4" style={{ borderTop: '1px solid var(--t-line-color)' }}>
@@ -641,6 +878,33 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
             <div className="space-y-3">
               {displaySessions.map((sess, idx) => {
                 const sessionDate = sess.date || sess.startedAt?.split('T')[0] || 'Unknown Date';
+                const rawStart = sess.startPage ?? sess.fromPage;
+                const rawEnd = sess.endPage ?? sess.toPage;
+                const hasStart = rawStart !== null && rawStart !== undefined && rawStart !== '';
+                const hasEnd = rawEnd !== null && rawEnd !== undefined && rawEnd !== '';
+                const startNum = hasStart ? Number(rawStart) : null;
+                const endNum = hasEnd ? Number(rawEnd) : null;
+                const explicitPages = Number(sess.pagesRead);
+                const pagesReadCount =
+                  Number.isFinite(explicitPages) && explicitPages > 0
+                    ? explicitPages
+                    : hasStart && hasEnd && Number.isFinite(startNum) && Number.isFinite(endNum) && endNum > startNum
+                      ? endNum - startNum
+                      : 0;
+                const durationLabel = formatSessionDuration(sess);
+                const sessionNote = sess.notes || sess.note || '';
+
+                const pageSummary =
+                  hasStart && hasEnd
+                    ? `Pages ${rawStart} \u2192 ${rawEnd}${pagesReadCount > 0 ? ` (${pagesReadCount} ${pagesReadCount === 1 ? 'page' : 'pages'})` : ''}`
+                    : hasEnd
+                      ? `Reached p. ${rawEnd}${pagesReadCount > 0 ? ` (${pagesReadCount} ${pagesReadCount === 1 ? 'page' : 'pages'})` : ''}`
+                      : pagesReadCount > 0
+                        ? `${pagesReadCount} ${pagesReadCount === 1 ? 'page' : 'pages'} read`
+                        : '';
+
+                const detailParts = [pageSummary, sessionNote].filter(Boolean);
+
                 return (
                   <div
                     key={sess.id || idx}
@@ -648,18 +912,14 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
                     style={{ background: 'rgba(127, 110, 95, 0.1)', border: '1px solid var(--t-line-color)' }}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold">{sessionDate}</p>
+                      <p className="font-bold diary-tabular">{sessionDate}</p>
                       <p className="text-[11px] mt-0.5" style={{ color: 'var(--t-muted)' }}>
-                        Pages: {sess.fromPage ?? sess.startPage ?? '—'} &rarr; {sess.toPage ?? sess.endPage ?? '—'}
-                        {sess.pagesRead ? ` (${sess.pagesRead} pages)` : ''}
-                        {sess.notes || sess.note ? ` · ${sess.notes || sess.note}` : ''}
+                        {detailParts.length > 0 ? detailParts.join(' · ') : 'Timed reading session'}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="font-bold diary-tabular" style={{ color: 'var(--t-accent)' }}>
-                        {Number(sess.activeSeconds) > 0 || Number(sess.minutes) > 0
-                          ? `${Math.max(1, Math.round(Number(sess.activeSeconds || 0) / 60) || Number(sess.minutes))} min`
-                          : 'Progress log'}
+                        {durationLabel || 'Progress log'}
                       </span>
                       {sess.id && (
                         <button
@@ -751,23 +1011,120 @@ export default function BookDetailPage({ darkMode, setDarkMode }) {
 
       {activeTab === 'attempts' && (
         <div className="diary-surface p-5 sm:p-6">
-          <div
-            className="p-4 rounded-2xl flex items-center justify-between text-xs"
-            style={{ background: 'rgba(127, 110, 95, 0.1)', border: '1px solid var(--t-line-color)' }}
-          >
-            <div>
-              <span className="font-bold">Attempt #1 ({book.status === 'completed' ? 'Completed' : 'Current'})</span>
-              <p className="text-[11px] mt-0.5" style={{ color: 'var(--t-muted)' }}>
-                Started: {book.startedOn || 'Initial'} &bull; Completed: {book.finishedOn || 'In progress'}
-              </p>
+          {loadingAttempts ? (
+            <div className="py-8 text-center text-xs" style={{ color: 'var(--t-muted)' }}>
+              Loading reading attempts...
             </div>
-            <span
-              className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full"
-              style={{ background: 'var(--t-accent)', color: 'var(--t-on-accent)' }}
+          ) : sortedAttempts.length > 0 ? (
+            <div className="space-y-3">
+              {sortedAttempts.map((attempt, idx) => {
+                const ordinal = Number(attempt.ordinal) > 0 ? Number(attempt.ordinal) : idx + 1;
+                const statusMeta = getAttemptStatusMeta(attempt.status);
+                const attemptRating = Number(attempt.rating);
+                const hasRating = Number.isFinite(attemptRating) && attemptRating > 0;
+                const progressTotal = attempt.progress?.total ?? (hasTotalPages ? Number(book.pages) : null);
+                const rawCurrent = attempt.progress?.current;
+                const hasCurrent =
+                  rawCurrent !== null && rawCurrent !== undefined && Number.isFinite(Number(rawCurrent));
+                const currentPages = hasCurrent
+                  ? Number(rawCurrent)
+                  : attempt.status === 'completed' && progressTotal
+                    ? Number(progressTotal)
+                    : null;
+                const progressPct =
+                  currentPages !== null && progressTotal && Number(progressTotal) > 0
+                    ? Math.min(100, Math.round((currentPages / Number(progressTotal)) * 100))
+                    : null;
+
+                let dateRangeLabel = 'Dates not recorded';
+                if (attempt.startedOn && attempt.completedOn) {
+                  dateRangeLabel = `${attempt.startedOn} \u2192 ${attempt.completedOn}`;
+                } else if (attempt.startedOn) {
+                  dateRangeLabel = `${attempt.startedOn} \u2192 ${statusMeta.label}`;
+                } else if (attempt.completedOn) {
+                  dateRangeLabel = `Completed ${attempt.completedOn}`;
+                }
+
+                return (
+                  <div
+                    key={attempt.id || `attempt-${ordinal}`}
+                    className="p-4 rounded-2xl text-xs space-y-2.5"
+                    style={{ background: 'rgba(127, 110, 95, 0.1)', border: '1px solid var(--t-line-color)' }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold">Read #{ordinal}</p>
+                        <p className="text-[11px] mt-0.5 diary-tabular" style={{ color: 'var(--t-muted)' }}>
+                          {dateRangeLabel}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {hasRating && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold diary-tabular"
+                            style={{
+                              background: 'var(--t-surface)',
+                              color: 'var(--t-ink)',
+                              border: '1px solid var(--t-line-color)',
+                            }}
+                            aria-label={`Rated ${attemptRating} out of 5`}
+                          >
+                            <span aria-hidden="true" style={{ color: 'var(--t-accent)' }}>&#9733;</span>
+                            {attemptRating}
+                          </span>
+                        )}
+                        <span
+                          className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full"
+                          style={statusMeta.style}
+                        >
+                          {statusMeta.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    {currentPages !== null && (progressTotal || currentPages > 0) && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--t-muted)' }}>
+                          <span>Page progress</span>
+                          <span className="diary-tabular font-semibold" style={{ color: 'var(--t-ink)' }}>
+                            {progressTotal
+                              ? `${currentPages} / ${progressTotal} pages${progressPct !== null ? ` (${progressPct}%)` : ''}`
+                              : `${currentPages} pages`}
+                          </span>
+                        </div>
+                        {progressPct !== null && (
+                          <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'rgba(127, 110, 95, 0.2)' }}>
+                            <div
+                              className="h-full rounded-full"
+                              style={{ width: `${progressPct}%`, background: 'var(--t-accent)' }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              className="p-4 rounded-2xl flex items-center justify-between text-xs"
+              style={{ background: 'rgba(127, 110, 95, 0.1)', border: '1px solid var(--t-line-color)' }}
             >
-              {book.status || 'reading'}
-            </span>
-          </div>
+              <div>
+                <span className="font-bold">Attempt #1 ({book.status === 'completed' ? 'Completed' : 'Current'})</span>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--t-muted)' }}>
+                  Started: {book.startedOn || 'Initial'} &bull; Completed: {book.finishedOn || 'In progress'}
+                </p>
+              </div>
+              <span
+                className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full"
+                style={{ background: 'var(--t-accent)', color: 'var(--t-on-accent)' }}
+              >
+                {book.status || 'reading'}
+              </span>
+            </div>
+          )}
         </div>
       )}
 

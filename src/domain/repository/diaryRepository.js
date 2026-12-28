@@ -352,6 +352,37 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
         },
 
         /**
+         * Fetches all canonical reading/playthrough attempts for a specific library item,
+         * sorted by ordinal ascending.
+         */
+        async getAttemptsForItem(itemId) {
+            if (!isValidId(itemId)) return [];
+            let docs = [];
+            if (firestoreOps.store && !firestoreOps.getDocs) {
+                const prefix = `users/${trimmedUid}/attempts/`;
+                docs = Array.from(firestoreOps.store.entries())
+                    .filter(([p]) => p.startsWith(prefix))
+                    .map(([p, data]) => ({ id: p.slice(prefix.length), ...data }));
+            } else {
+                const colRef = collectionFn(db, 'users', trimmedUid, 'attempts');
+                let target = colRef;
+                if (!firestoreOps.store && queryFn && whereFn) {
+                    const constraints = [whereFn('libraryItemId', '==', itemId)];
+                    if (limitFn) constraints.push(limitFn(100));
+                    target = queryFn(colRef, ...constraints);
+                }
+                const snap = await getDocsFn(target);
+                docs = snap.docs.map((d) => {
+                    const data = typeof d.data === 'function' ? d.data() : d;
+                    return data && !data.id && d.id ? { ...data, id: d.id } : data;
+                });
+            }
+            return docs
+                .filter((a) => a && a.libraryItemId === itemId)
+                .sort((a, b) => (Number(a.ordinal) || 0) - (Number(b.ordinal) || 0));
+        },
+
+        /**
          * Deletes a canonical Session by ID.
          */
         async deleteSession(sessionId) {
@@ -371,14 +402,56 @@ export function createDiaryRepository({ db, uid, firestoreOps = {} }) {
         /** Snapshot used only for a user-approved Bookmory migration preview. */
         async getImportState() {
             const fetchCollection = async (name) => {
+                if (firestoreOps.store && !firestoreOps.getDocs) {
+                    const prefix = `users/${trimmedUid}/${name}/`;
+                    return Array.from(firestoreOps.store.entries())
+                        .filter(([p]) => p.startsWith(prefix))
+                        .map(([p, data]) => ({ id: p.slice(prefix.length), ...data }));
+                }
                 const result = await getDocsFn(collectionFn(db, 'users', trimmedUid, name));
-                return result.docs.map((item) => ({ id: item.id, ...item.data() }));
+                return result.docs.map((item) => ({
+                    id: item.id,
+                    ...(typeof item.data === 'function' ? item.data() : item),
+                }));
             };
-            const [items, attempts, sessions, historicalAggregates, journalEntries] = await Promise.all([
-                fetchCollection('libraryItems'), fetchCollection('attempts'), fetchCollection('sessions'),
-                fetchCollection('historicalAggregates'), fetchCollection('journalEntries'),
+            const [libraryItems, legacyBooks, attempts, sessions, historicalAggregates, journalEntries] = await Promise.all([
+                fetchCollection('libraryItems'),
+                fetchCollection('books').catch(() => []),
+                fetchCollection('attempts'),
+                fetchCollection('sessions'),
+                fetchCollection('historicalAggregates'),
+                fetchCollection('journalEntries'),
             ]);
-            return { items, attempts, sessions, historicalAggregates, journalEntries };
+            const mergedItems = new Map();
+            for (const book of legacyBooks) {
+                if (!book?.id) continue;
+                mergedItems.set(String(book.id), { ...book });
+            }
+            for (const item of libraryItems) {
+                if (!item?.id) continue;
+                const key = String(item.id);
+                const legacy = mergedItems.get(key);
+                if (!legacy) {
+                    mergedItems.set(key, { ...item });
+                } else {
+                    mergedItems.set(key, {
+                        ...legacy,
+                        ...item,
+                        cover: item.cover || legacy.cover || '',
+                        coverId: item.coverId ?? legacy.coverId ?? null,
+                        olKey: item.olKey || legacy.olKey || '',
+                        favorite: Boolean(item.favorite || legacy.favorite),
+                        wishlist: Boolean(item.wishlist || legacy.wishlist),
+                    });
+                }
+            }
+            return {
+                items: Array.from(mergedItems.values()),
+                attempts,
+                sessions,
+                historicalAggregates,
+                journalEntries,
+            };
         },
 
         observeHistoricalAggregates(callback, onError) {

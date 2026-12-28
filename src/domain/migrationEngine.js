@@ -82,10 +82,10 @@ export function previewMigrationBatch(candidates = [], existingState = {}) {
     const existingAggregates = existingState.historicalAggregates || [];
     const existingJournals = existingState.journalEntries || [];
     const existingSessions = existingState.sessions || [];
-    const existingCanonicalSessionIds = new Set(existingSessions.map((v) => v.id));
+    const existingSessionsById = new Map(existingSessions.map((v) => [v.id, v]));
     const { byId, byTitle, byIsbn } = buildSourceIdMap(existingItems);
     const summary = { totalCandidates: candidates.length, additions: 0, updates: 0,
-        duplicates: 0, historicalAggregatesCount: 0, journalEntriesCount: 0, sessionsCount: 0, warningsCount: 0 };
+        duplicates: 0, attemptsCount: 0, historicalAggregatesCount: 0, journalEntriesCount: 0, sessionsCount: 0, warningsCount: 0 };
     const stagedEntities = { items: [], attempts: [], sessions: [], historicalAggregates: [], journalEntries: [] };
     const warnings = [], diff = [];
     const existingAttemptIds = new Set(existingAttempts.map((v) => v.id));
@@ -127,6 +127,21 @@ export function previewMigrationBatch(candidates = [], existingState = {}) {
         const resolvedPages = existingPages && incomingPages && existingPages !== incomingPages
             ? existingPages // Explicit conflict: retain existing edition length until manually reviewed.
             : (incomingPages ?? existingPages);
+        const existingCurrent = existing?.progress?.current ?? existing?.currentPage ?? null;
+        const incomingCurrent = sourceItem.progress?.current ?? sourceItem.currentPage ?? 0;
+        const nextCurrent = sourceItem.status === 'completed'
+            ? (resolvedPages ?? existingCurrent ?? incomingCurrent ?? 0)
+            : Math.max(existingCurrent ?? 0, incomingCurrent ?? 0);
+        const resolvedCurrent = resolvedPages != null ? Math.min(nextCurrent, resolvedPages) : nextCurrent;
+        const existingTags = existing
+            ? Array.from(new Set([...(existing.genres || []), ...(existing.tags || [])].filter(Boolean)))
+            : [];
+        const mergedTags = existing
+            ? Array.from(new Set([...existingTags, ...(sourceItem.genres || []), ...(sourceItem.tags || [])].filter(Boolean)))
+            : Array.from(new Set([...(sourceItem.genres || []), ...(sourceItem.tags || [])].filter(Boolean)));
+        const mergedCustomShelves = existing
+            ? Array.from(new Set([...(existing.customShelves || []), ...(sourceItem.customShelves || [])].filter(Boolean)))
+            : Array.from(new Set((sourceItem.customShelves || []).filter(Boolean)));
         const merged = existing ? {
             ...existing,
             ...sourceItem,
@@ -135,14 +150,15 @@ export function previewMigrationBatch(candidates = [], existingState = {}) {
             coverId: existing.coverId ?? sourceItem.coverId ?? null,
             olKey: existing.olKey || sourceItem.olKey || '',
             visibility: existing.visibility || 'private',
-            favorite: existing.favorite ?? sourceItem.favorite,
-            wishlist: existing.wishlist ?? sourceItem.wishlist,
+            favorite: Boolean(existing.favorite || sourceItem.favorite),
+            wishlist: Boolean(existing.wishlist || sourceItem.wishlist),
+            customShelves: mergedCustomShelves,
+            tags: mergedTags,
+            genres: mergedTags,
             progress: {
                 ...sourceItem.progress,
                 total: resolvedPages,
-                current: sourceItem.status === 'completed'
-                    ? (resolvedPages ?? existing.currentPage ?? 0)
-                    : (existing.progress?.current ?? existing.currentPage ?? 0),
+                current: resolvedCurrent,
             },
             purchases: Array.from(new Map([...(existing.purchases || []), ...(sourceItem.purchases || [])]
                 .map((v) => [v.id || `${v.date}_${v.amount}`, v])).values()),
@@ -154,31 +170,50 @@ export function previewMigrationBatch(candidates = [], existingState = {}) {
             'status','rating','favorite','isbn','publisher','publicationDate','language','bookFormat',
             'bookmoryLogCount','startedOn','finishedOn','wishlist'
         ].some((key) => JSON.stringify(merged[key] ?? null) !== JSON.stringify(existing[key] ?? null)) ||
-            JSON.stringify(merged.tags || []) !== JSON.stringify(existing.tags || existing.genres || []) ||
+            JSON.stringify(merged.tags || []) !== JSON.stringify(existingTags) ||
+            JSON.stringify(merged.customShelves || []) !== JSON.stringify(existing.customShelves || []) ||
             JSON.stringify(merged.purchases || []) !== JSON.stringify(existing.purchases || []) ||
             JSON.stringify(merged.progress) !== JSON.stringify(existing.progress || {
                 unit: 'page', current: existing.currentPage || 0, total: existing.pages || null
             });
         const mapChild = (child) => ({ ...child,
             id: child.id?.replace(sourceItem.id, finalId),
+            ...(child.attemptId ? { attemptId: child.attemptId.replace(sourceItem.id, finalId) } : {}),
             ...(child.libraryItemId ? { libraryItemId: finalId } : {}),
             ...(child.mediaId ? { mediaId: finalId } : {}),
             ...(child.linkedMediaId ? { linkedMediaId: finalId } : {}),
         });
         const childAttempts = (candidate.attempts || []).map(mapChild).filter((v) => !existingAttemptIds.has(v.id));
         const childAggs = (candidate.historicalAggregates || []).map(mapChild).filter((v) => !existingAggIds.has(v.id));
-        const childJournals = (candidate.journalEntries || []).map(mapChild).filter((v) => !existingJournalIds.has(v.id));
-        const childSessions = (candidate.sessions || []).map(mapChild).filter((v) => !existingCanonicalSessionIds.has(v.id));
+        const childJournals = (candidate.journalEntries || [])
+            .map((entry) => ({
+                ...mapChild(entry),
+                linkedMediaType: entry.linkedMediaType || 'book',
+                mediaType: entry.mediaType || 'book',
+            }))
+            .filter((v) => !existingJournalIds.has(v.id));
+        const childSessions = (candidate.sessions || [])
+            .map((session) => ({
+                ...mapChild(session),
+                itemTitle: session.itemTitle || merged.title,
+                itemCover: merged.cover || session.itemCover || '',
+            }))
+            .filter((v) => {
+                const existingSession = existingSessionsById.get(v.id);
+                if (!existingSession) return true;
+                return (existingSession.pagesRead ?? 0) === 0 && (v.pagesRead || 0) > 0;
+            });
         // Mark staged IDs immediately to avoid duplicate siblings within the same import.
         childAttempts.forEach((v) => existingAttemptIds.add(v.id));
         childAggs.forEach((v) => existingAggIds.add(v.id));
         childJournals.forEach((v) => existingJournalIds.add(v.id));
-        childSessions.forEach((v) => existingCanonicalSessionIds.add(v.id));
+        childSessions.forEach((v) => existingSessionsById.set(v.id, v));
         if (changed) stagedEntities.items.push(merged);
         stagedEntities.attempts.push(...childAttempts);
         stagedEntities.historicalAggregates.push(...childAggs);
         stagedEntities.journalEntries.push(...childJournals);
         stagedEntities.sessions.push(...childSessions);
+        summary.attemptsCount += childAttempts.length;
         summary.sessionsCount += childSessions.length;
         summary.historicalAggregatesCount += childAggs.length;
         summary.journalEntriesCount += childJournals.length;
@@ -311,6 +346,7 @@ export async function executeMigrationBatch({ previewReport, repository, onProgr
     return {
         success: true,
         importedCount: items.length,
+        attemptsCount: attempts.length,
         aggregatesCount: historicalAggregates.length,
         sessionsCount: sessions.length,
         journalEntriesCount: journalEntries.length,

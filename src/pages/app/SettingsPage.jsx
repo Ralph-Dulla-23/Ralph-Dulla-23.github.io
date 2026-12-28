@@ -8,6 +8,7 @@ import {
   BsChevronRight,
   BsCloudUpload,
   BsDownload,
+  BsFileEarmarkArrowUp,
   BsPerson,
   BsShieldCheck,
   BsSpeedometer2,
@@ -26,7 +27,7 @@ import { recordClientError } from '../../lib/errorTelemetry';
 import { DiaryConfirmSheet } from '../../components/ui/DiarySheetModal';
 
 export default function SettingsPage({ darkMode, setDarkMode }) {
-  const { user, logout } = useAuth();
+  const { user, logout, hasGoogleLinked, linkGoogleAccount } = useAuth();
   const { activeTimer } = useTimer();
   const navigate = useNavigate();
   const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
@@ -175,6 +176,30 @@ export default function SettingsPage({ darkMode, setDarkMode }) {
     } catch (err) {
       recordClientError('settings.firebase_check', err);
       notify(`Permission check failed: ${err.message}`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleLinkGoogle = async () => {
+    if (!user || busyAction || hasGoogleLinked) return;
+    setBusyAction('link-google');
+    try {
+      await linkGoogleAccount();
+      notify('Google Sign-In linked to your diary account.');
+    } catch (error) {
+      recordClientError('settings.linkGoogle', error, { code: error?.code || 'unknown' });
+      let message = error?.message || 'Could not link Google account.';
+      if (error?.code === 'auth/provider-already-linked') {
+        message = 'Google Sign-In is already linked to this account.';
+      } else if (error?.code === 'auth/credential-already-in-use') {
+        message = 'That Google account is already attached to another Firebase user.';
+      } else if (error?.code === 'auth/operation-not-allowed') {
+        message = 'Enable Google in Firebase Console (Authentication > Sign-in method) first.';
+      } else if (error?.code === 'auth/popup-closed-by-user') {
+        message = 'Google linking was cancelled.';
+      }
+      notify(message);
     } finally {
       setBusyAction(null);
     }
@@ -383,6 +408,23 @@ export default function SettingsPage({ darkMode, setDarkMode }) {
             </span>
           </button>
 
+          <NavLink
+            to="/app/library/books?action=import"
+            className="diary-press flex items-center justify-between gap-3 px-4 py-3.5 min-h-[52px]"
+            style={{ borderBottom: '1px solid var(--t-line-color)' }}
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <BsFileEarmarkArrowUp className="w-4 h-4 shrink-0" style={{ color: 'var(--t-accent)' }} aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold">Import Bookmory backup</span>
+                <span className="block text-xs mt-0.5" style={{ color: 'var(--t-muted)' }}>
+                  Import converted .json or .md stats &amp; reading sessions
+                </span>
+              </span>
+            </span>
+            <BsChevronRight className="opacity-50 shrink-0" aria-hidden="true" />
+          </NavLink>
+
           <button
             type="button"
             onClick={handleLegacyMigration}
@@ -414,12 +456,41 @@ export default function SettingsPage({ darkMode, setDarkMode }) {
             onClick={handleCheckFirebase}
             disabled={!!busyAction}
             className="diary-press w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[52px] text-left disabled:opacity-50"
+            style={!isNative ? { borderBottom: '1px solid var(--t-line-color)' } : undefined}
           >
             <span className="flex items-center gap-3 text-sm font-semibold">
               <BsShieldCheck className="w-4 h-4" style={{ color: 'var(--t-accent)' }} aria-hidden="true" />
               Check Firebase permissions
             </span>
           </button>
+
+          {!isNative && (
+            <button
+              type="button"
+              onClick={handleLinkGoogle}
+              disabled={!!busyAction || hasGoogleLinked}
+              className="diary-press w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[52px] text-left disabled:opacity-70"
+            >
+              <span className="flex items-center gap-3 text-sm font-semibold">
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.51 5.51 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.57-5.15 3.57-8.65Z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24Z" />
+                  <path fill="#FBBC05" d="M5.25 14.27A7.2 7.2 0 0 1 4.87 12c0-.79.14-1.56.38-2.27v-3.1H1.25a12 12 0 0 0 0 10.74l4-3.1Z" />
+                  <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.88 8.86 4.76 12 4.76Z" />
+                </svg>
+                {hasGoogleLinked
+                  ? 'Google Sign-In linked'
+                  : busyAction === 'link-google'
+                    ? 'Linking Google...'
+                    : 'Link Google Sign-In'}
+              </span>
+              {hasGoogleLinked ? (
+                <BsCheck2 className="w-4 h-4 shrink-0" style={{ color: 'var(--t-accent)' }} aria-hidden="true" />
+              ) : (
+                <BsChevronRight className="opacity-50" aria-hidden="true" />
+              )}
+            </button>
+          )}
         </section>
 
         {/* Sign Out */}

@@ -9,7 +9,7 @@ import { DiaryShell, useDiaryToast } from '../../components/diary/DiaryShell';
 import LibrarySegmentedSwitch from '../../components/library/LibrarySegmentedSwitch';
 import { TactileShelf } from '../../components/library/TactileShelf';
 import { DiaryBookCover } from '../../components/ui/DiaryBookCover';
-import { DiaryConfirmSheet } from '../../components/ui/DiarySheetModal';
+import { DiarySheetModal, DiaryConfirmSheet } from '../../components/ui/DiarySheetModal';
 import { useDiaryTheme } from '../../context/DiaryThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { getCurrentLocalDateKey } from '../../domain/dates';
@@ -58,6 +58,175 @@ import {
   BsX,
   BsChevronDown,
 } from 'react-icons/bs';
+
+const CANONICAL_BOOK_STATUSES = new Set(['want-to-read', 'reading', 'completed', 'dropped', 'paused']);
+
+function normalizeCanonicalBookStatus(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'rereading') return 'reading';
+  return CANONICAL_BOOK_STATUSES.has(s) ? s : 'want-to-read';
+}
+
+function wrapFlatBookCandidate(b) {
+  if (!b || typeof b !== 'object') return null;
+  if (b.item && b.item.title) {
+    return {
+      item: b.item,
+      attempts: Array.isArray(b.attempts) ? b.attempts : [],
+      sessions: Array.isArray(b.sessions) ? b.sessions : [],
+      historicalAggregates: Array.isArray(b.historicalAggregates) ? b.historicalAggregates : [],
+      journalEntries: Array.isArray(b.journalEntries) ? b.journalEntries : [],
+    };
+  }
+  const title = String(b.title || '').trim();
+  if (!title) return null;
+  const totalPages = Number(b.pages) > 0 ? Number(b.pages) : null;
+  const rawCurrent = Number(b.currentPage) || 0;
+  const currentPage = totalPages != null ? Math.min(Math.max(0, rawCurrent), totalPages) : Math.max(0, rawCurrent);
+  const status = normalizeCanonicalBookStatus(b.status);
+  const creators =
+    Array.isArray(b.creators) && b.creators.length
+      ? b.creators.map((c) => String(c).trim()).filter(Boolean)
+      : Array.isArray(b.authors) && b.authors.length
+        ? b.authors.map((a) => String(a).trim()).filter(Boolean)
+        : b.author
+          ? String(b.author)
+              .split(',')
+              .map((a) => a.trim())
+              .filter(Boolean)
+          : ['Unknown Author'];
+  const genres = Array.isArray(b.genres)
+    ? b.genres.map((g) => String(g).trim()).filter(Boolean)
+    : Array.isArray(b.tags)
+      ? b.tags.map((t) => String(t).trim()).filter(Boolean)
+      : [];
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'book';
+  const id = String(b.id || `bookmory_json_${slug}`);
+  const ratingNum = b.rating != null && b.rating !== '' && Number(b.rating) > 0 ? Math.min(5, Number(b.rating)) : null;
+
+  return {
+    item: {
+      schemaVersion: 2,
+      id,
+      mediaType: 'book',
+      title,
+      creators: creators.length ? creators : ['Unknown Author'],
+      isbn: b.isbn || null,
+      status,
+      rating: ratingNum,
+      ratingScale: 5,
+      favorite: Boolean(b.favorite),
+      wishlist: Boolean(b.wishlist),
+      tags: genres,
+      genres,
+      customShelves: Array.isArray(b.customShelves) ? b.customShelves : [],
+      cover: b.cover || '',
+      coverId: b.coverId ?? null,
+      olKey: b.olKey || '',
+      spine: b.spine || null,
+      startedOn: b.startedOn || null,
+      finishedOn: b.finishedOn || null,
+      publisher: b.publisher || null,
+      publicationDate: b.publicationDate || null,
+      language: b.language || null,
+      bookFormat: b.bookFormat || null,
+      purchases: Array.isArray(b.purchases) ? b.purchases : [],
+      bookmoryLogCount: Number(b.bookmoryLogCount) || 0,
+      progress: {
+        unit: 'page',
+        current: status === 'completed' && totalPages != null ? totalPages : currentPage,
+        total: totalPages,
+      },
+      visibility: 'private',
+      provenance: { source: 'bookmory_json', sourceKey: `bookmory_json:${id}` },
+    },
+    attempts: Array.isArray(b.attempts) ? b.attempts : [],
+    sessions: Array.isArray(b.sessions) ? b.sessions : [],
+    historicalAggregates: Array.isArray(b.historicalAggregates) ? b.historicalAggregates : [],
+    journalEntries: Array.isArray(b.journalEntries) ? b.journalEntries : [],
+  };
+}
+
+function mergeExistingItemsForImport(existingLibItems = [], allBooks = []) {
+  const libById = new Map();
+  for (const item of existingLibItems) {
+    if (!item || !item.id) continue;
+    libById.set(String(item.id), item);
+  }
+
+  const bookIds = new Set();
+  const mergedBookItems = [];
+  for (const book of allBooks) {
+    if (!book) continue;
+    const id = String(getBookStableId(book));
+    if (!id || bookIds.has(id)) continue;
+    bookIds.add(id);
+    const existingLib = libById.get(id) || {};
+    const totalPages =
+      Number(book.pages) > 0
+        ? Number(book.pages)
+        : existingLib.progress?.total ?? (Number(existingLib.pages) > 0 ? Number(existingLib.pages) : null);
+    const rawCurrent = Number(book.currentPage ?? existingLib.progress?.current ?? existingLib.currentPage) || 0;
+    const currentPage = totalPages != null ? Math.min(Math.max(0, rawCurrent), totalPages) : Math.max(0, rawCurrent);
+    const creators =
+      Array.isArray(book.authors) && book.authors.length
+        ? book.authors
+        : book.author
+          ? [book.author]
+          : Array.isArray(existingLib.creators) && existingLib.creators.length
+            ? existingLib.creators
+            : ['Unknown Author'];
+    const genres =
+      Array.isArray(book.genres) && book.genres.length
+        ? book.genres
+        : Array.isArray(existingLib.genres) && existingLib.genres.length
+          ? existingLib.genres
+          : Array.isArray(existingLib.tags)
+            ? existingLib.tags
+            : [];
+    const ratingVal =
+      book.rating != null && book.rating !== '' && Number(book.rating) > 0
+        ? Math.min(5, Number(book.rating))
+        : existingLib.rating ?? null;
+
+    mergedBookItems.push({
+      ...existingLib,
+      ...book,
+      id,
+      schemaVersion: 2,
+      mediaType: 'book',
+      creators,
+      status: normalizeCanonicalBookStatus(book.status || existingLib.status),
+      rating: ratingVal,
+      ratingScale: 5,
+      cover: book.cover || existingLib.cover || '',
+      coverId: book.coverId ?? existingLib.coverId ?? null,
+      olKey: book.olKey || existingLib.olKey || '',
+      spine: book.spine ?? existingLib.spine ?? null,
+      favorite: book.favorite ?? existingLib.favorite ?? false,
+      wishlist: book.wishlist ?? existingLib.wishlist ?? false,
+      tags: genres,
+      genres,
+      customShelves: Array.isArray(book.customShelves)
+        ? book.customShelves
+        : Array.isArray(existingLib.customShelves)
+          ? existingLib.customShelves
+          : [],
+      progress: {
+        unit: 'page',
+        current: currentPage,
+        total: totalPages,
+      },
+      visibility: existingLib.visibility || book.visibility || 'private',
+    });
+  }
+
+  const remainingLibItems = [];
+  for (const [id, item] of libById.entries()) {
+    if (!bookIds.has(id)) remainingLibItems.push(item);
+  }
+  return [...remainingLibItems, ...mergedBookItems];
+}
 
 function toDateInputValue(raw) {
   if (!raw) return '';
@@ -222,9 +391,11 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
 
   // Bookmory import + cloud sync state
   const importInputRef = useRef(null);
+  const [importSheetOpen, setImportSheetOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importPreview, setImportPreview] = useState(null);
   const [executingImport, setExecutingImport] = useState(false);
+  const [importProgress, setImportProgress] = useState(null);
   const [importMsg, setImportMsg] = useState(null);
 
   const queryFilter = resolveQueryFilter(searchParams);
@@ -424,6 +595,8 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
     const timer = setTimeout(() => {
       if (action === 'add') {
         openAddModal();
+      } else if (action === 'import') {
+        setImportSheetOpen(true);
       } else if (action === 'log') {
         const readingBook = books.find((b) => b.status === 'reading' || b.status === 'rereading') || books[0];
         if (readingBook) {
@@ -630,54 +803,45 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length) return;
+    setImportSheetOpen(false);
     setImporting(true);
     setImportMsg({ type: 'ok', text: `Analyzing ${files.length} file(s)...` });
     try {
       const candidates = [];
       for (const f of files) {
         const text = await f.text();
-        let markdownRecords = [text];
-        if (f.name.endsWith('.json')) {
+        if (f.name.toLowerCase().endsWith('.json')) {
           const rawJson = JSON.parse(text);
-          const list = Array.isArray(rawJson) ? rawJson : rawJson.books || [];
+          if (rawJson && Array.isArray(rawJson.entries)) {
+            for (const entry of rawJson.entries) {
+              if (entry && entry.item && entry.item.title) {
+                candidates.push({
+                  item: entry.item,
+                  attempts: Array.isArray(entry.attempts) ? entry.attempts : [],
+                  sessions: Array.isArray(entry.sessions) ? entry.sessions : [],
+                  historicalAggregates: Array.isArray(entry.historicalAggregates) ? entry.historicalAggregates : [],
+                  journalEntries: Array.isArray(entry.journalEntries) ? entry.journalEntries : [],
+                });
+              }
+            }
+            continue;
+          }
+          const list = Array.isArray(rawJson) ? rawJson : Array.isArray(rawJson?.books) ? rawJson.books : [];
           if (list.length > 0) {
             for (const b of list) {
-              candidates.push({
-                id: b.id,
-                title: b.title || 'Untitled Book',
-                author: b.author || (Array.isArray(b.authors) ? b.authors.join(', ') : 'Unknown Author'),
-                isbn: b.isbn || null,
-                pages: Number(b.pages) > 0 ? Number(b.pages) : null,
-                currentPage: Number(b.currentPage) || 0,
-                status: b.status || 'want-to-read',
-                rating: b.rating || null,
-                favorite: Boolean(b.favorite),
-                genres: Array.isArray(b.genres) ? b.genres : [],
-                cover: b.cover || '',
-                coverId: b.coverId || null,
-                startedOn: b.startedOn || null,
-                finishedOn: b.finishedOn || null,
-                privateNotes: b.privateNotes || '',
-                historicalAggregates: b.historicalAggregates || [],
-                publisher: b.publisher || null,
-                publicationDate: b.publicationDate || null,
-                language: b.language || null,
-                bookFormat: b.bookFormat || null,
-                purchases: Array.isArray(b.purchases) ? b.purchases : [],
-                bookmoryLogCount: Number(b.bookmoryLogCount) || 0,
-                wishlist: Boolean(b.wishlist),
-              });
+              const wrapped = wrapFlatBookCandidate(b);
+              if (wrapped) candidates.push(wrapped);
             }
             continue;
           }
         }
-        for (const md of markdownRecords) {
-          const parsedPure = parseBookmoryMarkdownPure(md);
-          if (parsedPure) candidates.push(parsedPure);
-          else {
-            const legacy = parseBookmoryMarkdown(md);
-            if (legacy) candidates.push(legacy);
-          }
+        const parsedPure = parseBookmoryMarkdownPure(text);
+        if (parsedPure) {
+          candidates.push(parsedPure);
+        } else {
+          const legacy = parseBookmoryMarkdown(text);
+          const wrapped = wrapFlatBookCandidate(legacy);
+          if (wrapped) candidates.push(wrapped);
         }
       }
       if (!candidates.length) {
@@ -686,10 +850,15 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
       }
       const repo = getDiaryRepository(user.uid);
       const existingState = await repo.getImportState();
-      const previewReport = previewMigrationBatch(candidates, existingState);
+      const mergedExistingState = {
+        ...existingState,
+        items: mergeExistingItemsForImport(existingState.items || [], books),
+      };
+      const previewReport = previewMigrationBatch(candidates, mergedExistingState);
       setImportPreview({ filesCount: files.length, candidates, previewReport });
       setImportMsg(null);
     } catch (err) {
+      recordClientError('BooksPage.importPreview', err);
       setImportMsg({ type: 'error', text: `Preview failed: ${err.message}` });
     } finally {
       setImporting(false);
@@ -699,22 +868,98 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
   const handleConfirmImport = async () => {
     if (!importPreview || executingImport) return;
     setExecutingImport(true);
+    setImportProgress(null);
     try {
-      const repo = getDiaryRepository(user.uid);
-      const result = await executeMigrationBatch(importPreview.candidates, {
-        repository: repo,
-        saveLegacyBook: (bookPayload, notes) => saveBook(user.uid, bookPayload, notes),
-        saveJournalEntry: (entry) => saveJournalEntry(user.uid, entry),
+      const baseRepo = getDiaryRepository(user.uid);
+      const importRepo = {
+        ...baseRepo,
+        saveLegacyBook: async (item) => {
+          const authors =
+            Array.isArray(item.creators) && item.creators.length
+              ? item.creators
+              : Array.isArray(item.authors) && item.authors.length
+                ? item.authors
+                : item.author
+                  ? [item.author]
+                  : [];
+          const pages = item.progress?.total ?? item.pages ?? null;
+          const currentPage = item.progress?.current ?? item.currentPage ?? 0;
+          const progress =
+            pages > 0
+              ? Math.min(100, Math.round((currentPage / pages) * 100))
+              : item.status === 'completed'
+                ? 100
+                : 0;
+          const legacyPayload = {
+            id: item.id,
+            title: item.title,
+            authors,
+            author: authors.join(', '),
+            pages,
+            currentPage,
+            progress,
+            status: item.status,
+            rating: item.rating ?? null,
+            favorite: Boolean(item.favorite),
+            wishlist: Boolean(item.wishlist),
+            genres: Array.isArray(item.genres) && item.genres.length ? item.genres : item.tags || [],
+            customShelves: Array.isArray(item.customShelves) ? item.customShelves : [],
+            startedOn: item.startedOn || '',
+            finishedOn: item.finishedOn || '',
+            isbn: item.isbn || null,
+            publisher: item.publisher || null,
+            publicationDate: item.publicationDate || null,
+            language: item.language || null,
+            bookFormat: item.bookFormat || null,
+            purchases: Array.isArray(item.purchases) ? item.purchases : [],
+            bookmoryLogCount: Number(item.bookmoryLogCount) || 0,
+            cover: item.cover || '',
+            coverId: item.coverId ?? null,
+            olKey: item.olKey || '',
+            spine: item.spine || null,
+          };
+          return saveBook(user.uid, legacyPayload);
+        },
+        createJournalEntry: async (entry) =>
+          saveJournalEntry(user.uid, {
+            ...entry,
+            linkedMediaType: entry.linkedMediaType || entry.mediaType || 'book',
+          }),
+      };
+
+      const stagedAttemptsCount = importPreview.previewReport?.stagedEntities?.attempts?.length || 0;
+      const result = await executeMigrationBatch({
+        uid: user.uid,
+        previewReport: importPreview.previewReport,
+        repository: importRepo,
+        onProgress: (p) => setImportProgress(p),
       });
+
+      const booksCount = Number(result.importedCount) || 0;
+      const sessionsCount = Number(result.sessionsCount) || 0;
+      const attemptsCount = Number(result.attemptsCount ?? stagedAttemptsCount) || 0;
+      const notesCount = Number(result.journalEntriesCount) || 0;
+      const parts = [];
+      if (booksCount > 0) parts.push(`${booksCount} ${booksCount === 1 ? 'book' : 'books'}`);
+      if (sessionsCount > 0) parts.push(`${sessionsCount} timed ${sessionsCount === 1 ? 'session' : 'sessions'}`);
+      if (attemptsCount > 0) parts.push(`${attemptsCount} reading ${attemptsCount === 1 ? 'log' : 'logs'}`);
+      if (notesCount > 0) parts.push(`${notesCount} ${notesCount === 1 ? 'note' : 'notes'}`);
+      const summaryText =
+        parts.length > 0
+          ? `Bookmory import complete: ${parts.join(', ')}.`
+          : 'Bookmory import complete: library is already up to date.';
+
       setImportPreview(null);
-      setImportMsg({
-        type: 'ok',
-        text: `Imported ${result.summary.additions} new books, updated ${result.summary.updates}, skipped ${result.summary.duplicates} duplicates.`,
-      });
+      setImportProgress(null);
+      setImportMsg({ type: 'ok', text: summaryText });
+      notify(summaryText);
     } catch (err) {
+      recordClientError('BooksPage.confirmImport', err);
       setImportMsg({ type: 'error', text: `Import failed: ${err.message}` });
+      notify(`Import failed: ${err.message}`);
     } finally {
       setExecutingImport(false);
+      setImportProgress(null);
     }
   };
 
@@ -1865,6 +2110,7 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
           <BookmoryImportPreview
             preview={importPreview}
             busy={executingImport}
+            progress={importProgress}
             onClose={() => setImportPreview(null)}
             onConfirm={handleConfirmImport}
           />
@@ -1913,6 +2159,55 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
           />
         )}
       </Suspense>
+
+      <DiarySheetModal
+        isOpen={importSheetOpen}
+        onClose={() => setImportSheetOpen(false)}
+        title="Import Bookmory Backup"
+        subtitle="Preview every change before saving to your diary"
+        maxWidth={480}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setImportSheetOpen(false)}
+              className="diary-press min-h-[44px] px-4 rounded-full font-semibold text-sm"
+              style={{
+                background: 'var(--t-sheet-item-bg)',
+                color: 'var(--t-sheet-ink)',
+                border: '1px solid var(--t-sheet-border)',
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={importing || loading}
+              onClick={() => importInputRef.current?.click()}
+              className="diary-press min-h-[44px] px-5 rounded-full font-bold text-sm inline-flex items-center gap-2 disabled:opacity-60"
+              style={{
+                background: 'var(--t-sheet-accent)',
+                color: 'var(--t-sheet-on-accent)',
+              }}
+            >
+              <BsFileEarmarkArrowUp className="w-4 h-4" aria-hidden="true" />
+              {loading ? 'Loading shelf...' : importing ? 'Analyzing...' : 'Choose Bookmory file (.json / .md)'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm leading-relaxed" style={{ color: 'var(--t-sheet-muted)' }}>
+          <p style={{ color: 'var(--t-sheet-ink)' }}>
+            Select your converted Bookmory <code className="font-mono text-xs">.json</code> backup or exported{' '}
+            <code className="font-mono text-xs">.md</code> book files to bring in timed sessions, reading logs, and private notes.
+          </p>
+          <ul className="space-y-1.5 text-xs list-disc pl-4">
+            <li>Matches books already on your shelf automatically to prevent duplicates.</li>
+            <li>Preserves your curated covers, custom spines, and existing handwritten notes.</li>
+            <li>Runs a non-destructive dry-run preview first — nothing is written until you confirm.</li>
+          </ul>
+        </div>
+      </DiarySheetModal>
 
       <DiaryConfirmSheet
         isOpen={!!pendingDeleteId}

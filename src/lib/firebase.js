@@ -3,6 +3,7 @@ import {
     initializeAuth,
     browserLocalPersistence,
     indexedDBLocalPersistence,
+    browserPopupRedirectResolver,
     getAuth,
 } from 'firebase/auth';
 import {
@@ -35,6 +36,7 @@ if (isFirebaseConfigured()) {
         try {
             auth = initializeAuth(app, {
                 persistence: [browserLocalPersistence, indexedDBLocalPersistence],
+                popupRedirectResolver: browserPopupRedirectResolver,
             });
         } catch {
             auth = getAuth(app);
