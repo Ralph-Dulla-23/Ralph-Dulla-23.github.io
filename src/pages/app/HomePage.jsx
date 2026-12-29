@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { useNavigate } from 'react-router-dom';
 import { BsCloudArrowUp } from 'react-icons/bs';
@@ -23,6 +23,7 @@ import { useBookmoryHistory } from '../../hooks/useBookmoryHistory';
 import { useReadingGoals } from '../../hooks/useReadingGoals';
 import { DEFAULT_TIMEZONE, toLocalDateKey, getCurrentLocalDateKey } from '../../domain/dates';
 import {
+  prepareChronicleContext,
   buildMonthlyChronicle,
   buildAnnualChronicle,
   buildAllTimeChronicle,
@@ -52,27 +53,32 @@ export default function HomePage({ darkMode, setDarkMode }) {
   const navigate = useNavigate();
   const notify = useDiaryToast();
 
-  const cachedBooks = user?.uid ? getCachedPrivateBooks(user.uid) : null;
-  const cachedGames = user?.uid ? getCachedPrivateGames(user.uid) : null;
-  const [allBooks, setAllBooks] = useState(() => cachedBooks || []);
-  const [allGames, setAllGames] = useState(() => cachedGames || []);
-  const [activeBooks, setActiveBooks] = useState(() =>
-    (cachedBooks || []).filter((b) => b.status === 'reading' || b.status === 'rereading'),
-  );
-  const [activeGames, setActiveGames] = useState(() =>
-    (cachedGames || []).filter((g) => {
-      const s = g.status || (g.finishedOn ? 'finished' : 'playing');
-      return s === 'playing' || s === 'replaying';
-    }),
-  );
+  const uid = user?.uid || null;
+  const [allBooks, setAllBooks] = useState(() => (uid ? getCachedPrivateBooks(uid) || [] : []));
+  const [allGames, setAllGames] = useState(() => (uid ? getCachedPrivateGames(uid) || [] : []));
   const [legacySessions, setLegacySessions] = useState([]);
-  const [loading, setLoading] = useState(() => !(cachedBooks && cachedGames));
+  const [loading, setLoading] = useState(() =>
+    !(uid && getCachedPrivateBooks(uid) && getCachedPrivateGames(uid)),
+  );
   const [peekBook, setPeekBook] = useState(null);
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
 
+  const activeBooks = useMemo(
+    () => allBooks.filter((b) => b.status === 'reading' || b.status === 'rereading'),
+    [allBooks],
+  );
+  const activeGames = useMemo(
+    () =>
+      allGames.filter((g) => {
+        const s = g.status || (g.finishedOn ? 'finished' : 'playing');
+        return s === 'playing' || s === 'replaying';
+      }),
+    [allGames],
+  );
+
   const { sessions: canonicalSessions, loading: sessionLoading, metadata: sessionMetadata, error: sessionError } = useDiarySessions();
   const { aggregates: historicalAggregates } = useBookmoryHistory();
-  const { goals } = useReadingGoals(user?.uid);
+  const { goals } = useReadingGoals(uid);
 
   const [todayDateKey, setTodayDateKey] = useState(getCurrentLocalDateKey);
   useEffect(() => {
@@ -86,33 +92,28 @@ export default function HomePage({ darkMode, setDarkMode }) {
   }, []);
 
   useEffect(() => {
-    if (!user) return undefined;
+    if (!uid) return undefined;
     let booksLoaded = false;
     let gamesLoaded = false;
 
-    const unsubBooks = watchPublicBooks(user.uid, (books) => {
-      setAllBooks(books);
-      setActiveBooks(books.filter((b) => b.status === 'reading' || b.status === 'rereading'));
+    const unsubBooks = watchPublicBooks(uid, (books) => {
+      setAllBooks((prev) => (prev === books ? prev : books));
       booksLoaded = true;
       if (gamesLoaded) setLoading(false);
     });
 
-    const unsubGames = watchPublicGames(user.uid, (games) => {
-      setAllGames(games);
-      setActiveGames(
-        games.filter((g) => {
-          const s = g.status || (g.finishedOn ? 'finished' : 'playing');
-          return s === 'playing' || s === 'replaying';
-        }),
-      );
+    const unsubGames = watchPublicGames(uid, (games) => {
+      setAllGames((prev) => (prev === games ? prev : games));
       gamesLoaded = true;
       if (booksLoaded) setLoading(false);
     });
 
     let active = true;
-    getAllSessions(user.uid, { legacyOnly: true })
+    getAllSessions(uid, { legacyOnly: true })
       .then((all) => {
-        if (active) setLegacySessions(Array.isArray(all) ? all : []);
+        if (active && Array.isArray(all)) {
+          setLegacySessions((prev) => (prev === all ? prev : all));
+        }
       })
       .catch((err) => {
         recordClientError('HomePage.getAllSessions', err);
@@ -123,7 +124,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
       unsubBooks();
       unsubGames();
     };
-  }, [user]);
+  }, [uid]);
 
   const liveSessions = useMemo(() => {
     const map = new Map();
@@ -294,6 +295,12 @@ export default function HomePage({ darkMode, setDarkMode }) {
     annualGames,
     allTimeGames,
   } = useMemo(() => {
+    const preparedContext = prepareChronicleContext({
+      books: allBooks,
+      games: allGames,
+      sessions: liveSessions,
+      timezone: DEFAULT_TIMEZONE,
+    });
     const mBooks = buildMonthlyChronicle({
       books: allBooks,
       games: allGames,
@@ -303,6 +310,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
       scope: 'books',
       timezone: DEFAULT_TIMEZONE,
       todayKey: todayDateKey,
+      preparedContext,
     });
     const aBooks = buildAnnualChronicle({
       books: allBooks,
@@ -314,6 +322,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
       scope: 'books',
       timezone: DEFAULT_TIMEZONE,
       todayKey: todayDateKey,
+      preparedContext,
     });
     const tBooks = buildAllTimeChronicle({
       books: allBooks,
@@ -323,6 +332,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
       scope: 'books',
       timezone: DEFAULT_TIMEZONE,
       todayKey: todayDateKey,
+      preparedContext,
     });
 
     if (!hasGames) {
@@ -349,6 +359,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
         scope: 'games',
         timezone: DEFAULT_TIMEZONE,
         todayKey: todayDateKey,
+        preparedContext,
       }),
       annualGames: buildAnnualChronicle({
         books: allBooks,
@@ -360,6 +371,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
         scope: 'games',
         timezone: DEFAULT_TIMEZONE,
         todayKey: todayDateKey,
+        preparedContext,
       }),
       allTimeGames: buildAllTimeChronicle({
         books: allBooks,
@@ -369,11 +381,12 @@ export default function HomePage({ darkMode, setDarkMode }) {
         scope: 'games',
         timezone: DEFAULT_TIMEZONE,
         todayKey: todayDateKey,
+        preparedContext,
       }),
     };
   }, [allBooks, allGames, liveSessions, historicalAggregates, goals, currentMonthKey, currentYear, todayDateKey, hasGames]);
 
-  const handleContinueBook = (book) => {
+  const handleContinueBook = useCallback((book) => {
     startTimer({
       mediaType: 'book',
       itemId: getBookStableId(book),
@@ -383,9 +396,9 @@ export default function HomePage({ darkMode, setDarkMode }) {
       fromPage: book.currentPage || 0,
       totalPages: book.pages || null,
     });
-  };
+  }, [startTimer]);
 
-  const handleContinueGame = (game) => {
+  const handleContinueGame = useCallback((game) => {
     startTimer({
       mediaType: 'game',
       itemId: String(game.id || game.rawgId || game.title),
@@ -393,7 +406,7 @@ export default function HomePage({ darkMode, setDarkMode }) {
       itemCover: game.cover || '',
       fromHours: game.hoursPlayed || 0,
     });
-  };
+  }, [startTimer]);
 
   const handleConfirmDeleteBook = async () => {
     if (!pendingDeleteId || !user?.uid) return;

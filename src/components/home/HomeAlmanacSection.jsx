@@ -175,7 +175,7 @@ HairlineBar.propTypes = {
   trackColor: PropTypes.string.isRequired,
 };
 
-export function HomeAlmanacSection({
+export const HomeAlmanacSection = React.memo(function HomeAlmanacSection({
   weekDays = [],
   currentStreak = 0,
   bestStreak = 0,
@@ -970,7 +970,7 @@ export function HomeAlmanacSection({
       )}
     </div>
   );
-}
+});
 
 HomeAlmanacSection.propTypes = {
   weekDays: PropTypes.arrayOf(

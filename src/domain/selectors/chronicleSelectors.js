@@ -113,12 +113,6 @@ function getPositiveRating(item) {
     return Number.isFinite(r) && r > 0 ? r : null;
 }
 
-function matchesScope(scope, mediaType) {
-    if (scope === 'books') return mediaType === 'book';
-    if (scope === 'games') return mediaType === 'game';
-    return true;
-}
-
 function buildLookupMaps(books, games) {
     const bookMap = new Map();
     for (const book of books) {
@@ -317,6 +311,33 @@ function sessionSortTimestamp(s) {
 }
 
 /**
+ * Precomputes lookup maps and normalized daily sessions once so Home/Insights
+ * can call Monthly, Annual, and All-Time chronicle builders without repeating work.
+ */
+export function prepareChronicleContext({
+    books = [],
+    games = [],
+    sessions = [],
+    timezone = DEFAULT_TIMEZONE,
+} = {}) {
+    const safeBooks = arr(books);
+    const safeGames = arr(games);
+    const { bookMap, gameMap } = buildLookupMaps(safeBooks, safeGames);
+    const allDailySessions = normalizeDailySessions(sessions, bookMap, gameMap, timezone);
+    const bookDailySessions = allDailySessions.filter((s) => s.mediaType === 'book');
+    const gameDailySessions = allDailySessions.filter((s) => s.mediaType === 'game');
+    return {
+        safeBooks,
+        safeGames,
+        bookMap,
+        gameMap,
+        allDailySessions,
+        bookDailySessions,
+        gameDailySessions,
+    };
+}
+
+/**
  * Builds the Monthly Chronicle view model for a given 'YYYY-MM'.
  */
 export function buildMonthlyChronicle({
@@ -328,6 +349,7 @@ export function buildMonthlyChronicle({
     scope = 'combined',
     timezone = DEFAULT_TIMEZONE,
     todayKey,
+    preparedContext = null,
 } = {}) {
     const resolvedTodayKey = todayKey || getCurrentLocalDateKey(timezone);
     const resolvedMonthKey = typeof monthKey === 'string' && /^\d{4}-\d{2}$/.test(monthKey)
@@ -354,12 +376,13 @@ export function buildMonthlyChronicle({
     const prevMonthKey = `${prevYear}-${String(prevMonthIndex + 1).padStart(2, '0')}`;
     const prevLabel = `${MONTH_SHORT[prevMonthIndex]} ${prevYear}`;
 
-    const safeBooks = arr(books);
-    const safeGames = arr(games);
-    const { bookMap, gameMap } = buildLookupMaps(safeBooks, safeGames);
-    const allDailySessions = normalizeDailySessions(sessions, bookMap, gameMap, timezone);
-    const scopedSessions = allDailySessions.filter((s) => matchesScope(scope, s.mediaType));
-    const allBookDailySessions = allDailySessions.filter((s) => s.mediaType === 'book');
+    const ctx = preparedContext || prepareChronicleContext({ books, games, sessions, timezone });
+    const { safeBooks, safeGames, bookMap, allDailySessions, bookDailySessions: allBookDailySessions } = ctx;
+    const scopedSessions = scope === 'books'
+        ? allBookDailySessions
+        : scope === 'games'
+            ? ctx.gameDailySessions
+            : allDailySessions;
 
     // Initialize daily series for every day in the month
     const dailySeries = Array.from({ length: daysInMonth }, (_, i) => {
@@ -706,6 +729,7 @@ export function buildAnnualChronicle({
     scope = 'combined',
     timezone = DEFAULT_TIMEZONE,
     todayKey,
+    preparedContext = null,
 } = {}) {
     const resolvedTodayKey = todayKey || getCurrentLocalDateKey(timezone);
     const currentYear = Number(resolvedTodayKey.slice(0, 4));
@@ -714,13 +738,14 @@ export function buildAnnualChronicle({
         : currentYear;
     const yearStr = String(resolvedYear);
 
-    const safeBooks = arr(books);
-    const safeGames = arr(games);
     const safeAggregates = arr(historicalAggregates);
-    const { bookMap, gameMap } = buildLookupMaps(safeBooks, safeGames);
-    const allDailySessions = normalizeDailySessions(sessions, bookMap, gameMap, timezone);
-    const scopedSessions = allDailySessions.filter((s) => matchesScope(scope, s.mediaType));
-    const allBookDailySessions = allDailySessions.filter((s) => s.mediaType === 'book');
+    const ctx = preparedContext || prepareChronicleContext({ books, games, sessions, timezone });
+    const { safeBooks, safeGames, bookMap, allDailySessions, bookDailySessions: allBookDailySessions } = ctx;
+    const scopedSessions = scope === 'books'
+        ? allBookDailySessions
+        : scope === 'games'
+            ? ctx.gameDailySessions
+            : allDailySessions;
 
     // Fixed 12-month Jan-Dec series
     const months = MONTH_SHORT.map((label, monthIndex) => ({
@@ -870,7 +895,9 @@ export function buildAnnualChronicle({
         }
     }
 
-    const { distribution: ratingDistribution, ratedCount, avgRating } = buildRatingDistribution(yearRatedBooks);
+    const { distribution: ratingDistribution, ratedCount, avgRating } = scope === 'games'
+        ? { distribution: RATING_BUCKETS.map((rating) => ({ rating, count: 0, pct: 0 })), ratedCount: 0, avgRating: null }
+        : buildRatingDistribution(yearRatedBooks);
 
     // Top 6 finished books in year by pages
     const topBooksByPages = finishedBooksInYear
@@ -913,8 +940,8 @@ export function buildAnnualChronicle({
     }
     const yearScopedBooks = Array.from(yearScopedBooksMap.values());
 
-    const topAuthors = buildBookRanking(yearScopedBooks, bookAuthorList, 8);
-    const topGenres = buildBookRanking(yearScopedBooks, bookGenreList, 8);
+    const topAuthors = scope === 'games' ? [] : buildBookRanking(yearScopedBooks, bookAuthorList, 8);
+    const topGenres = scope === 'games' ? [] : buildBookRanking(yearScopedBooks, bookGenreList, 8);
 
     let elapsedMonths;
     if (resolvedYear === currentYear) {
@@ -970,18 +997,19 @@ export function buildAllTimeChronicle({
     scope = 'combined',
     timezone = DEFAULT_TIMEZONE,
     todayKey,
+    preparedContext = null,
 } = {}) {
     const resolvedTodayKey = todayKey || getCurrentLocalDateKey(timezone);
-    const safeBooks = arr(books);
-    const safeGames = arr(games);
     const safeAggregates = arr(historicalAggregates);
     const safeJournal = arr(journalEntries);
 
-    const { bookMap, gameMap } = buildLookupMaps(safeBooks, safeGames);
-    const allDailySessions = normalizeDailySessions(sessions, bookMap, gameMap, timezone);
-    const bookDailySessions = allDailySessions.filter((s) => s.mediaType === 'book');
-    const gameDailySessions = allDailySessions.filter((s) => s.mediaType === 'game');
-    const scopedSessions = allDailySessions.filter((s) => matchesScope(scope, s.mediaType));
+    const ctx = preparedContext || prepareChronicleContext({ books, games, sessions, timezone });
+    const { safeBooks, safeGames, allDailySessions, bookDailySessions, gameDailySessions } = ctx;
+    const scopedSessions = scope === 'books'
+        ? bookDailySessions
+        : scope === 'games'
+            ? gameDailySessions
+            : allDailySessions;
 
     // Reconcile Bookmory historical aggregates against native timer sessions (no double-counting!)
     const reconciled = reconcileBookmoryHistoricalTime(safeAggregates, bookDailySessions);
@@ -1093,16 +1121,18 @@ export function buildAllTimeChronicle({
         }
     }
 
-    // All-time rating distribution across all rated books
-    const { distribution: ratingDistribution, ratedCount, avgRating } = buildRatingDistribution(safeBooks);
+    // All-time rating distribution across all rated books (skipped for games-only scope)
+    const { distribution: ratingDistribution, ratedCount, avgRating } = scope === 'games'
+        ? { distribution: RATING_BUCKETS.map((rating) => ({ rating, count: 0, pct: 0 })), ratedCount: 0, avgRating: null }
+        : buildRatingDistribution(safeBooks);
 
     // Top 8 Authors, Publishers, Genres with sampleBooks for cloth spine pips
-    const topAuthors = buildBookRanking(safeBooks, bookAuthorList, 8);
-    const topPublishers = buildBookRanking(safeBooks, bookPublisherList, 8);
-    const topGenres = buildBookRanking(safeBooks, bookGenreList, 8);
+    const topAuthors = scope === 'games' ? [] : buildBookRanking(safeBooks, bookAuthorList, 8);
+    const topPublishers = scope === 'games' ? [] : buildBookRanking(safeBooks, bookPublisherList, 8);
+    const topGenres = scope === 'games' ? [] : buildBookRanking(safeBooks, bookGenreList, 8);
 
     // Shelf summary using canonical bookSeries helpers
-    const seriesRows = buildSeriesShelfRows(safeBooks);
+    const seriesRows = scope === 'games' ? [] : buildSeriesShelfRows(safeBooks);
     const seriesCount = seriesRows.filter((row) => row.badge === 'Series').length;
 
     const collectionsSet = new Set();

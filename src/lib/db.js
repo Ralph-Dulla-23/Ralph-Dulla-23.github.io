@@ -1923,6 +1923,12 @@ async function ensureLegacyBookSessionsLoaded(uid, safeUid) {
 }
 
 async function fetchAllSessions(uid, safeUid, { legacyOnly = false } = {}) {
+    if (legacyOnly && db && uid) {
+        const cached = legacySessionsCache.get(safeUid);
+        if (cached?.allLoaded && cached.memoLegacyVersion === localCacheVersion && cached.memoLegacyResult) {
+            return cached.memoLegacyResult;
+        }
+    }
     const allLocal = readJson(LS_SESSIONS_KEY, {});
     const sessionMap = new Map();
 
@@ -1960,9 +1966,15 @@ async function fetchAllSessions(uid, safeUid, { legacyOnly = false } = {}) {
         }
     });
     const deletedIds = getDeletedIdsSet();
-    return filterDeletedSessions(Array.from(sessionMap.values()), deletedIds).sort((a, b) =>
+    const result = filterDeletedSessions(Array.from(sessionMap.values()), deletedIds).sort((a, b) =>
         String(b.startedAt || '').localeCompare(String(a.startedAt || ''))
     );
+    const userCache = db && uid ? legacySessionsCache.get(safeUid) : null;
+    if (legacyOnly && userCache?.allLoaded) {
+        userCache.memoLegacyVersion = localCacheVersion;
+        userCache.memoLegacyResult = result;
+    }
+    return result;
 }
 
 export function getAllSessions(uid, options = {}) {

@@ -380,7 +380,7 @@ function FocusContents({ activeTimer }) {
             style={{ background: 'rgba(127, 110, 95, 0.22)' }}
           >
             {activeTimer.itemCover ? (
-              <img src={activeTimer.itemCover} alt={activeTimer.itemTitle} className="w-full h-full object-cover" />
+              <img src={activeTimer.itemCover} alt={activeTimer.itemTitle} width={80} height={112} decoding="async" className="w-full h-full object-cover" />
             ) : (
               <BsController className="w-9 h-9 opacity-75" />
             )}

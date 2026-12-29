@@ -4,7 +4,6 @@ import { getBookCoverUrl, getBookSpineStyle, normalizeOpenLibraryCoverUrl } from
 import { resolveBookRealCover } from '../library/realCoversRegistry';
 import { hasImageFailed, markImageFailed } from '../../lib/imageCache';
 import bookHardcoverShellImg from '../../assets/decor/book-hardcover-shell.webp';
-import bookCoverTextureImg from '../../assets/decor/book-cover-texture.webp';
 
 /**
  * Tactile 3D illustrated hardcover book cover for all Diary surfaces.
@@ -41,7 +40,8 @@ export function DiaryBookCover({
       style={{
         width,
         height,
-        filter: 'drop-shadow(0 8px 14px rgba(0, 0, 0, 0.42)) drop-shadow(0 2px 3px rgba(0, 0, 0, 0.36))',
+        borderRadius: '2px 4px 4px 2px',
+        boxShadow: '0 8px 14px rgba(0, 0, 0, 0.36), 0 2px 3px rgba(0, 0, 0, 0.28)',
         ...style,
       }}
     >
@@ -50,6 +50,9 @@ export function DiaryBookCover({
         src={bookHardcoverShellImg}
         alt=""
         aria-hidden="true"
+        width={320}
+        height={468}
+        loading={loading}
         decoding="async"
         className="pointer-events-none select-none absolute inset-0 w-full h-full object-fill"
       />
@@ -102,17 +105,9 @@ export function DiaryBookCover({
           </div>
         )}
 
-        {/* Tactile matte gouache paper grain, hinge groove, and warm candlelight sheen */}
+        {/* Tactile matte hinge groove and warm candlelight sheen (GPU-cheap CSS overlays, zero blend-mode readback) */}
         {showCrease && (
           <>
-            <img
-              src={bookCoverTextureImg}
-              alt=""
-              aria-hidden="true"
-              decoding="async"
-              className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover"
-              style={{ mixBlendMode: 'soft-light', opacity: 0.72 }}
-            />
             <span
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
@@ -125,7 +120,8 @@ export function DiaryBookCover({
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
               style={{
-                background: 'rgba(42, 26, 12, 0.06)',
+                background:
+                  'linear-gradient(155deg, rgba(255, 244, 222, 0.08) 0%, rgba(42, 26, 12, 0.04) 48%, rgba(16, 10, 6, 0.12) 100%)',
                 boxShadow:
                   'inset 0 1px 0 rgba(255, 240, 210, 0.22), inset 0 -2px 4px rgba(0, 0, 0, 0.24)',
               }}

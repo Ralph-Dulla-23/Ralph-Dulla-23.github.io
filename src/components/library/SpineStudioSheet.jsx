@@ -250,6 +250,7 @@ export function SpineStudioSheet({ book, isOpen, onClose, onSaveSpine }) {
                     src={activeSpinePhotoUrl}
                     alt=""
                     aria-hidden="true"
+                    decoding="async"
                     onError={() => {
                       markImageFailed(activeSpinePhotoUrl);
                       setFailedPreviewUrl(activeSpinePhotoUrl);

@@ -162,7 +162,168 @@ HomeRecentActivity.propTypes = {
   loading: PropTypes.bool,
 };
 
-export default function HomeHighlights({
+const HomeMiniSpine = React.memo(function HomeMiniSpine({
+  book,
+  idx,
+  homeSpineStyle,
+  pullClass,
+  onPeekBook,
+}) {
+  const [failedSpineUrl, setFailedSpineUrl] = useState('');
+  const [failedCoverUrl, setFailedCoverUrl] = useState('');
+  const spine = getBookSpineStyle(book);
+  const realSpine = resolveBookRealSpine(book);
+  const realSpineUrl = realSpine?.imageUrl || '';
+  const coverUrl = resolveBookRealCover(book) || getBookCoverUrl(book, 'M');
+  const hasRealSpine =
+    Boolean(realSpineUrl) && failedSpineUrl !== realSpineUrl && !hasImageFailed(realSpineUrl);
+  const useCoverArt =
+    !hasRealSpine &&
+    homeSpineStyle !== 'cloth' &&
+    Boolean(coverUrl) &&
+    failedCoverUrl !== coverUrl &&
+    !hasImageFailed(coverUrl);
+  const showTitle = !hasRealSpine && !(useCoverArt && homeSpineStyle === 'cover-clean');
+  const displayWidth = realSpine?.width || spine.width;
+  const displayHeight = realSpine?.height || spine.height;
+  const spineLoading = idx < 8 ? 'eager' : 'lazy';
+
+  const content = (
+    <>
+      {hasRealSpine && (
+        <img
+          src={realSpineUrl}
+          alt=""
+          aria-hidden="true"
+          width={displayWidth}
+          height={displayHeight}
+          loading={spineLoading}
+          decoding="async"
+          onError={() => {
+            markImageFailed(realSpineUrl);
+            setFailedSpineUrl(realSpineUrl);
+          }}
+          onLoad={(e) => {
+            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+              markImageFailed(realSpineUrl);
+              setFailedSpineUrl(realSpineUrl);
+            }
+          }}
+          className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none"
+        />
+      )}
+      {useCoverArt && (
+        <>
+          <img
+            src={coverUrl}
+            alt=""
+            aria-hidden="true"
+            width={displayWidth}
+            height={displayHeight}
+            loading={spineLoading}
+            decoding="async"
+            onError={() => {
+              markImageFailed(coverUrl);
+              setFailedCoverUrl(coverUrl);
+            }}
+            onLoad={(e) => {
+              if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
+                markImageFailed(coverUrl);
+                setFailedCoverUrl(coverUrl);
+              }
+            }}
+            className="absolute inset-0 w-full h-full object-cover object-left pointer-events-none select-none"
+            style={
+              homeSpineStyle === 'cover-wrap'
+                ? { opacity: 0.34, transform: 'scale(1.22)' }
+                : undefined
+            }
+          />
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background:
+                homeSpineStyle === 'cover-wrap'
+                  ? 'linear-gradient(180deg, rgba(16,11,8,0.52) 0%, rgba(16,11,8,0.34) 30%, rgba(16,11,8,0.38) 72%, rgba(16,11,8,0.6) 100%)'
+                  : 'linear-gradient(180deg, rgba(16,11,8,0.22) 0%, rgba(16,11,8,0.06) 50%, rgba(16,11,8,0.3) 100%)',
+            }}
+          />
+        </>
+      )}
+      {(hasRealSpine || useCoverArt) && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: hasRealSpine
+              ? 'linear-gradient(90deg, rgba(0,0,0,0.22) 0%, rgba(255,255,255,0.16) 10%, rgba(0,0,0,0.06) 20%, transparent 50%, rgba(0,0,0,0.28) 100%)'
+              : 'linear-gradient(90deg, rgba(0,0,0,0.34) 0%, rgba(255,255,255,0.2) 10%, rgba(0,0,0,0.12) 22%, transparent 45%, rgba(0,0,0,0.08) 78%, rgba(0,0,0,0.4) 100%)',
+          }}
+        />
+      )}
+      {showTitle && (
+        <span
+          className="relative z-10 text-[11px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis py-1.5"
+          style={{
+            writingMode: 'vertical-rl',
+            maxHeight: '100%',
+            fontFamily: spine.fontFamily,
+            textShadow: useCoverArt ? '0 1px 3px rgba(0,0,0,0.85)' : undefined,
+          }}
+        >
+          {book.title}
+        </span>
+      )}
+    </>
+  );
+
+  const sharedStyle = {
+    width: `${displayWidth}px`,
+    height: `${displayHeight}px`,
+    borderRadius: hasRealSpine ? '2px 2px 1px 1px' : '4px 4px 1px 1px',
+    background: hasRealSpine ? '#221710' : spine.background,
+    color: useCoverArt ? '#FFF8EC' : spine.ink,
+    boxShadow: hasRealSpine
+      ? 'inset -1.5px 0 2px rgba(0,0,0,0.3), inset 1px 0 1.5px rgba(255,255,255,0.16), 1px 0 3px rgba(0,0,0,0.34)'
+      : 'inset -4px 0 0 rgba(0,0,0,0.18), 2px 0 5px rgba(0,0,0,0.22)',
+  };
+
+  if (onPeekBook) {
+    return (
+      <button
+        type="button"
+        onClick={() => onPeekBook(book)}
+        aria-label={`Quick peek ${book.title}`}
+        className={`diary-book-tactile${pullClass} relative shrink-0 flex items-center justify-center overflow-hidden`}
+        style={sharedStyle}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <Link
+      to="/app/library/books"
+      aria-label={`${book.title} — open full library shelves`}
+      className={`diary-book-tactile${pullClass} relative shrink-0 flex items-center justify-center overflow-hidden`}
+      style={sharedStyle}
+    >
+      {content}
+    </Link>
+  );
+});
+
+HomeMiniSpine.propTypes = {
+  book: PropTypes.object.isRequired,
+  idx: PropTypes.number.isRequired,
+  homeSpineStyle: PropTypes.string,
+  pullClass: PropTypes.string,
+  onPeekBook: PropTypes.func,
+};
+
+export const HomeHighlights = React.memo(function HomeHighlights({
   books,
   allBooks = [],
   allGames = [],
@@ -191,7 +352,6 @@ export default function HomeHighlights({
     : shelfConfig?.vineStyle || (shelfConfig?.hangingVines !== false ? 'wire' : 'off');
   const showHomeLights = Boolean(shelfDecor && shelfConfig?.hangingLights !== false);
   const homeSpineStyle = shelfConfig?.spineStyle || 'cover-wrap';
-  const [failedHomeCovers, setFailedHomeCovers] = useState({});
 
   const previewSpines = useMemo(() => {
     const source = allBooks.length > 0 ? sortBooksBySeries(allBooks) : books;
@@ -345,14 +505,14 @@ export default function HomeHighlights({
             style={{ boxShadow: '0 6px 14px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,240,206,0.28)' }}
           >
             {homePlankArt?.src && (
-              <img src={homePlankArt.src} alt="" decoding="async" className="block w-full h-full object-cover object-top" />
+              <img src={homePlankArt.src} alt="" loading="eager" decoding="async" className="block w-full h-full object-cover object-top" />
             )}
           </div>
           {/* Hanging vine & warm lights drape cleanly from the top cabinet crown */}
           <div className="relative z-20 mx-[14px] sm:mx-[18px]">
-            {homeVineStyle === 'wire' && <ShelfHorizontalWireVine variant={0} />}
+            {homeVineStyle === 'wire' && <ShelfHorizontalWireVine variant={0} loading="eager" />}
             {homeVineStyle === 'corners' && <ShelfHangingVineDecor side="right" variant={0} />}
-            {showHomeLights && <ShelfHangingLights variant={0} />}
+            {showHomeLights && <ShelfHangingLights variant={0} loading="eager" />}
           </div>
           {/* Subtle recessed bookcase cabinet cavity & left/right wood side stiles */}
           <div
@@ -398,103 +558,6 @@ export default function HomeHighlights({
             )}
             {previewSpines.length > 0 ? (
               previewSpines.map((book, idx) => {
-                const spine = getBookSpineStyle(book);
-                const realSpine = resolveBookRealSpine(book);
-                const coverUrl = resolveBookRealCover(book) || getBookCoverUrl(book, 'M');
-                const hasRealSpine = Boolean(realSpine?.imageUrl);
-                const useCoverArt =
-                  !hasRealSpine &&
-                  homeSpineStyle !== 'cloth' &&
-                  Boolean(coverUrl) &&
-                  !failedHomeCovers[coverUrl] &&
-                  !hasImageFailed(coverUrl);
-                const showTitle = !hasRealSpine && !(useCoverArt && homeSpineStyle === 'cover-clean');
-                const content = (
-                  <>
-                    {hasRealSpine && (
-                      <img
-                        src={realSpine.imageUrl}
-                        alt=""
-                        aria-hidden="true"
-                        loading="lazy"
-                        decoding="async"
-                        className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none"
-                      />
-                    )}
-                    {useCoverArt && (
-                      <>
-                        <img
-                          src={coverUrl}
-                          alt=""
-                          aria-hidden="true"
-                          loading="lazy"
-                          decoding="async"
-                          onError={() => {
-                            markImageFailed(coverUrl);
-                            setFailedHomeCovers((prev) => ({ ...prev, [coverUrl]: true }));
-                          }}
-                          onLoad={(e) => {
-                            if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) {
-                              markImageFailed(coverUrl);
-                              setFailedHomeCovers((prev) => ({ ...prev, [coverUrl]: true }));
-                            }
-                          }}
-                          className="absolute inset-0 w-full h-full object-cover object-left pointer-events-none select-none"
-                          style={
-                            homeSpineStyle === 'cover-wrap'
-                              ? { opacity: 0.34, transform: 'scale(1.22)' }
-                              : undefined
-                          }
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-0 pointer-events-none"
-                          style={{
-                            background:
-                              homeSpineStyle === 'cover-wrap'
-                                ? 'linear-gradient(180deg, rgba(16,11,8,0.52) 0%, rgba(16,11,8,0.34) 30%, rgba(16,11,8,0.38) 72%, rgba(16,11,8,0.6) 100%)'
-                                : 'linear-gradient(180deg, rgba(16,11,8,0.22) 0%, rgba(16,11,8,0.06) 50%, rgba(16,11,8,0.3) 100%)',
-                          }}
-                        />
-                      </>
-                    )}
-                    {(hasRealSpine || useCoverArt) && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-0 pointer-events-none"
-                        style={{
-                          background: hasRealSpine
-                            ? 'linear-gradient(90deg, rgba(0,0,0,0.22) 0%, rgba(255,255,255,0.16) 10%, rgba(0,0,0,0.06) 20%, transparent 50%, rgba(0,0,0,0.28) 100%)'
-                            : 'linear-gradient(90deg, rgba(0,0,0,0.34) 0%, rgba(255,255,255,0.2) 10%, rgba(0,0,0,0.12) 22%, transparent 45%, rgba(0,0,0,0.08) 78%, rgba(0,0,0,0.4) 100%)',
-                        }}
-                      />
-                    )}
-                    {showTitle && (
-                      <span
-                        className="relative z-10 text-[11px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis py-1.5"
-                        style={{
-                          writingMode: 'vertical-rl',
-                          maxHeight: '100%',
-                          fontFamily: spine.fontFamily,
-                          textShadow: useCoverArt ? '0 1px 3px rgba(0,0,0,0.85)' : undefined,
-                        }}
-                      >
-                        {book.title}
-                      </span>
-                    )}
-                  </>
-                );
-                const sharedStyle = {
-                  width: `${realSpine?.width || spine.width}px`,
-                  height: `${realSpine?.height || spine.height}px`,
-                  borderRadius: hasRealSpine ? '2px 2px 1px 1px' : '4px 4px 1px 1px',
-                  background: hasRealSpine ? '#221710' : spine.background,
-                  color: useCoverArt ? '#FFF8EC' : spine.ink,
-                  boxShadow: hasRealSpine
-                    ? 'inset -1.5px 0 2px rgba(0,0,0,0.3), inset 1px 0 1.5px rgba(255,255,255,0.16), 1px 0 3px rgba(0,0,0,0.34)'
-                    : 'inset -4px 0 0 rgba(0,0,0,0.18), 2px 0 5px rgba(0,0,0,0.22)',
-                  animationDelay: `${idx * 40}ms`,
-                };
                 const pullClass =
                   activeIdx >= 0
                     ? idx === activeIdx
@@ -505,30 +568,15 @@ export default function HomeHighlights({
                           ? ' diary-book-neighbor-right'
                           : ''
                     : '';
-                if (onPeekBook) {
-                  return (
-                    <button
-                      type="button"
-                      key={getBookStableId(book)}
-                      onClick={() => onPeekBook(book)}
-                      aria-label={`Quick peek ${book.title}`}
-                      className={`diary-book-tactile diary-spine-enter${pullClass} relative shrink-0 flex items-center justify-center overflow-hidden`}
-                      style={sharedStyle}
-                    >
-                      {content}
-                    </button>
-                  );
-                }
                 return (
-                  <Link
+                  <HomeMiniSpine
                     key={getBookStableId(book)}
-                    to="/app/library/books"
-                    aria-label={`${book.title} — open full library shelves`}
-                    className={`diary-book-tactile diary-spine-enter${pullClass} relative shrink-0 flex items-center justify-center overflow-hidden`}
-                    style={sharedStyle}
-                  >
-                    {content}
-                  </Link>
+                    book={book}
+                    idx={idx}
+                    homeSpineStyle={homeSpineStyle}
+                    pullClass={pullClass}
+                    onPeekBook={onPeekBook}
+                  />
                 );
               })
             ) : (
@@ -538,7 +586,7 @@ export default function HomeHighlights({
             )}
           </div>
           <div className="relative z-20 mx-[14px] sm:mx-[18px]">
-            <ShelfPlankBar finish={homeFinish} plankStyle={homePlankStyle} fullBleed />
+            <ShelfPlankBar finish={homeFinish} plankStyle={homePlankStyle} fullBleed loading="eager" />
           </div>
           </div>
           {/* Solid bottom cabinet closing baseboard flush under the shelf */}
@@ -548,7 +596,7 @@ export default function HomeHighlights({
             style={{ boxShadow: '0 6px 14px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,240,206,0.2)' }}
           >
             {homePlankArt?.src && (
-              <img src={homePlankArt.src} alt="" decoding="async" className="block w-full h-full object-cover object-bottom" />
+              <img src={homePlankArt.src} alt="" loading="lazy" decoding="async" className="block w-full h-full object-cover object-bottom" />
             )}
           </div>
         </div>
@@ -620,7 +668,7 @@ export default function HomeHighlights({
       )}
     </>
   );
-}
+});
 
 HomeHighlights.propTypes = {
   books: PropTypes.array.isRequired,
@@ -635,3 +683,5 @@ HomeHighlights.propTypes = {
   activeBookId: PropTypes.string,
   showRecentActivity: PropTypes.bool,
 };
+
+export default HomeHighlights;

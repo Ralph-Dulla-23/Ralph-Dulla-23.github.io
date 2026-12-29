@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback, useMemo, useDeferredValue } from 'react';
 import PropTypes from 'prop-types';
 import DiaryEditorModal from '../../components/ui/DiaryEditorModal';
 import DiarySelect from '../../components/ui/DiarySelect';
@@ -277,13 +277,14 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
   const notify = useDiaryToast();
   const { shelfDecor, shelfConfig, updateShelfConfig } = useDiaryTheme();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialCachedBooks = user?.uid ? getCachedPrivateBooks(user.uid) : null;
-  const [books, setBooks] = useState(() => initialCachedBooks || []);
-  const [loading, setLoading] = useState(() => !initialCachedBooks);
+  const uid = user?.uid || null;
+  const [books, setBooks] = useState(() => (uid ? getCachedPrivateBooks(uid) || [] : []));
+  const [loading, setLoading] = useState(() => !(uid && getCachedPrivateBooks(uid)));
   const [filter, setFilter] = useState(() => resolveQueryFilter(searchParams) || 'all');
   const [genreFilter, setGenreFilter] = useState('all');
   const [sortBy, setSortBy] = useState(() => resolveQuerySort(searchParams) || 'default');
   const [librarySearch, setLibrarySearch] = useState('');
+  const deferredSearch = useDeferredValue(librarySearch);
   const [searchOpen, setSearchOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const searchInputRef = useRef(null);
@@ -361,25 +362,27 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
   const [findingCovers, setFindingCovers] = useState(false);
   const [coverError, setCoverError] = useState('');
 
-  const editSignature = JSON.stringify([
-    title,
-    author,
-    isbn,
-    pages,
-    currentPage,
-    status,
-    rating,
-    cover,
-    favorite,
-    genres,
-    customShelves,
-    publisher,
-    publicationDate,
-    startedOn,
-    finishedOn,
-    wishlist,
-    privateNotes,
-  ]);
+  const editSignature = isModalOpen
+    ? JSON.stringify([
+        title,
+        author,
+        isbn,
+        pages,
+        currentPage,
+        status,
+        rating,
+        cover,
+        favorite,
+        genres,
+        customShelves,
+        publisher,
+        publicationDate,
+        startedOn,
+        finishedOn,
+        wishlist,
+        privateNotes,
+      ])
+    : '';
   const closeEditorNow = useCallback(() => setIsModalOpen(false), []);
   const draftGuard = useEditorDraftGuard(isModalOpen, editSignature, closeEditorNow, notesReady);
 
@@ -447,13 +450,13 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
   );
 
   useEffect(() => {
-    if (!user) return undefined;
-    const unsubscribe = watchPublicBooks(user.uid, (data) => {
-      setBooks(data);
+    if (!uid) return undefined;
+    const unsubscribe = watchPublicBooks(uid, (data) => {
+      setBooks((prev) => (prev === data ? prev : data));
       setLoading(false);
     });
     return () => unsubscribe();
-  }, [user]);
+  }, [uid]);
 
   // Live debounced auto-search (350ms)
   useEffect(() => {
@@ -992,8 +995,8 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
           const list = Array.isArray(b.genres) ? b.genres : [];
           if (!list.includes(genreFilter)) return false;
         }
-        if (librarySearch.trim()) {
-          const q = librarySearch.toLowerCase().trim();
+        if (deferredSearch.trim()) {
+          const q = deferredSearch.toLowerCase().trim();
           const titleMatch = (b.title || '').toLowerCase().includes(q);
           const authorMatch = (b.author || '').toLowerCase().includes(q);
           const genreMatch = Array.isArray(b.genres) && b.genres.some((g) => String(g).toLowerCase().includes(q));
@@ -1033,10 +1036,17 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
         }
         return 0;
       });
-  }, [books, filter, genreFilter, librarySearch, sortBy]);
+  }, [books, filter, genreFilter, deferredSearch, sortBy]);
 
-  const readingCount = books.filter((b) => b.status === 'reading' || b.status === 'rereading').length;
-  const completedCount = books.filter((b) => b.status === 'completed').length;
+  const { readingCount, completedCount } = useMemo(() => {
+    let reading = 0;
+    let completed = 0;
+    for (const b of books) {
+      if (b.status === 'reading' || b.status === 'rereading') reading += 1;
+      else if (b.status === 'completed') completed += 1;
+    }
+    return { readingCount: reading, completedCount: completed };
+  }, [books]);
   const primaryStatusTabs = statusTabs.filter((t) => t.primary);
   const secondaryStatusTabs = statusTabs.filter((t) => !t.primary);
   const isSecondaryStatusActive = secondaryStatusTabs.some((t) => t.key === filter);
@@ -1052,9 +1062,9 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
       return buildSeriesShelfRows(filtered);
     }
 
-    if (filter !== 'all' || genreFilter !== 'all' || librarySearch.trim()) {
-      const label = librarySearch.trim()
-        ? `Matches for "${librarySearch.trim()}"`
+    if (filter !== 'all' || genreFilter !== 'all' || deferredSearch.trim()) {
+      const label = deferredSearch.trim()
+        ? `Matches for "${deferredSearch.trim()}"`
         : genreFilter !== 'all'
           ? genreFilter
           : statusTabs.find((t) => t.key === filter)?.label || 'Books';
@@ -1103,7 +1113,7 @@ const BooksPage = ({ darkMode, setDarkMode }) => {
       { id: 'done', label: 'Finished', books: finished },
       ...(other.length > 0 ? [{ id: 'other', label: 'Other shelves', books: other }] : []),
     ].filter((r) => r.books.length > 0);
-  }, [filtered, filter, genreFilter, librarySearch, shelfConfig.dedupeFavorites, sortBy]);
+  }, [filtered, filter, genreFilter, deferredSearch, shelfConfig.dedupeFavorites, sortBy]);
 
   return (
     <DiaryShell title="Library" darkMode={darkMode} setDarkMode={setDarkMode}>

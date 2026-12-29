@@ -281,6 +281,8 @@ export function ShelfDecorStudioSheet({
                         src={plankArt.src}
                         alt=""
                         aria-hidden="true"
+                        loading="lazy"
+                        decoding="async"
                         className={`block w-full h-full ${plankArt.fit === 'fill' ? 'object-fill' : 'object-cover'}`}
                       />
                     )}

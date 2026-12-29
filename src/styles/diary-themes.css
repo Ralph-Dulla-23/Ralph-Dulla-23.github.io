@@ -570,13 +570,13 @@
 }
 
 @keyframes diary-in-zoom {
-  from { opacity: 0; transform: translate3d(0, 42px, 0) scale(0.93); }
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes diary-spine-drop {
-  from { opacity: 0; transform: translate3d(0, -24px, 0) rotate(-4deg); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg); }
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes diary-sheet-up {
@@ -635,10 +635,10 @@
   to { opacity: 1; transform: scale(1) rotate(0deg); }
 }
 
-.diary-anim-in-r { animation: diary-in-r 320ms var(--t-ease-expo) both; }
-.diary-anim-in-l { animation: diary-in-l 320ms var(--t-ease-expo) both; }
-.diary-anim-in-zoom { animation: diary-in-zoom 380ms var(--t-ease-expo) both; }
-.diary-spine-enter { animation: diary-spine-drop 480ms var(--t-ease-spring) backwards; }
+.diary-anim-in-r { animation: diary-in-r 240ms var(--t-ease-expo) both; }
+.diary-anim-in-l { animation: diary-in-l 240ms var(--t-ease-expo) both; }
+.diary-anim-in-zoom { animation: diary-in-zoom 220ms var(--t-ease-expo) both; }
+.diary-spine-enter { animation: diary-spine-drop 260ms var(--t-ease-expo) backwards; }
 .diary-cover-open { transform-origin: left center; animation: diary-cover-open 540ms var(--t-ease-expo) both; }
 .diary-decor-sway { transform-origin: 33px 70px; animation: diary-sway 5s ease-in-out infinite; }
 .diary-vine-sway { transform-origin: top center; animation: diary-vine-sway 6.4s ease-in-out infinite; }
@@ -893,7 +893,6 @@
 }
 .diary-bulb-halo {
   animation: diary-bulb-twinkle var(--bulb-dur, 4.2s) ease-in-out var(--bulb-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 .diary-bulb-wave {
   animation: diary-bulb-wave 560ms var(--t-ease-expo) var(--wave-delay, 0s) both;
@@ -908,7 +907,25 @@
 }
 .diary-cabinet-mote {
   animation: diary-mote var(--mote-dur, 12s) linear var(--mote-delay, 0s) infinite;
-  will-change: transform, opacity;
+}
+
+/* Mobile GPU scroll hygiene: cull off-screen bookcase planks & pause idle animations */
+.diary-plank-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+  contain: layout style;
+}
+.diary-plank-paused .diary-decor-sway,
+.diary-plank-paused .diary-vine-sway,
+.diary-plank-paused .diary-vine-sway-alt,
+.diary-plank-paused .diary-wire-sway,
+.diary-plank-paused .diary-decor-glow,
+.diary-plank-paused .diary-lights-twinkle,
+.diary-plank-paused .diary-bulb-halo,
+.diary-plank-paused .diary-candle-flame,
+.diary-plank-paused .diary-cat-breathe,
+.diary-plank-paused .diary-cat-zzz {
+  animation-play-state: paused !important;
 }
 
 /* 3. Tactile Book Pull, Candlelight Jacket Sheen & Finished-Book Wax Seal */

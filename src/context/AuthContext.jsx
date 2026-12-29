@@ -5,6 +5,7 @@ import {
     getRedirectResult,
     linkWithPopup,
     onAuthStateChanged,
+    signInWithCredential,
     signInWithEmailAndPassword,
     signInWithPopup,
     signInWithRedirect,
@@ -85,18 +86,34 @@ export const AuthProvider = ({ children }) => {
         if (!auth) {
             throw new Error('Firebase Auth is not initialized. Please check your .env configuration.');
         }
-        const provider = new GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
+        const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
         let cred = null;
-        try {
-            cred = await signInWithPopup(auth, provider);
-        } catch (err) {
-            if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/operation-not-supported-in-this-environment') {
-                await signInWithRedirect(auth, provider);
-                return null;
+
+        if (isNative) {
+            const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+            const result = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
+            const idToken = result?.credential?.idToken;
+            if (!idToken) {
+                const err = new Error('Google sign-in did not return an ID token.');
+                err.code = 'auth/missing-id-token';
+                throw err;
             }
-            throw err;
+            const googleCred = GoogleAuthProvider.credential(idToken);
+            cred = await signInWithCredential(auth, googleCred);
+        } else {
+            const provider = new GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            try {
+                cred = await signInWithPopup(auth, provider);
+            } catch (err) {
+                if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/operation-not-supported-in-this-environment') {
+                    await signInWithRedirect(auth, provider);
+                    return null;
+                }
+                throw err;
+            }
         }
+
         if (cred?.user && !isOwner(cred.user)) {
             await firebaseSignOut(auth);
             clearPrivateOwnerState();
@@ -125,6 +142,14 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logout = async () => {
+        if (typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.()) {
+            try {
+                const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+                await FirebaseAuthentication.signOut();
+            } catch {
+                // Ignore native sign-out errors when clearing Firebase JS session
+            }
+        }
         if (auth) await firebaseSignOut(auth);
         clearPrivateOwnerState();
         setUser(null);

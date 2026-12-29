@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { BsStarFill, BsHeartFill } from 'react-icons/bs';
 import { getBookCoverUrl, getBookSpineStyle, getBookStableId } from './bookSpinePalette';
@@ -29,9 +29,12 @@ function PaintedShelfSprite({
   src,
   height,
   maxWidth,
+  intrinsicWidth,
+  intrinsicHeight,
   glow = false,
   glowOffsetTop = '12%',
   sway = false,
+  loading = 'lazy',
 }) {
   return (
     <div
@@ -53,11 +56,12 @@ function PaintedShelfSprite({
       <img
         src={src}
         alt=""
-        loading="lazy"
+        width={intrinsicWidth}
+        height={intrinsicHeight}
+        loading={loading}
         decoding="async"
         className={`relative block h-full w-auto object-contain ${sway ? 'diary-decor-sway' : ''}`}
         style={{
-          filter: 'drop-shadow(0 4px 7px rgba(0, 0, 0, 0.36))',
           transformOrigin: sway ? '50% 78%' : undefined,
         }}
       />
@@ -69,9 +73,12 @@ PaintedShelfSprite.propTypes = {
   src: PropTypes.string.isRequired,
   height: PropTypes.number.isRequired,
   maxWidth: PropTypes.number,
+  intrinsicWidth: PropTypes.number,
+  intrinsicHeight: PropTypes.number,
   glow: PropTypes.bool,
   glowOffsetTop: PropTypes.string,
   sway: PropTypes.bool,
+  loading: PropTypes.oneOf(['lazy', 'eager']),
 };
 
 export function ShelfPlantDecor({ compact = false }) {
@@ -80,6 +87,8 @@ export function ShelfPlantDecor({ compact = false }) {
       src={urnPalmImg}
       height={compact ? 94 : 118}
       maxWidth={compact ? 74 : 94}
+      intrinsicWidth={205}
+      intrinsicHeight={280}
       sway
     />
   );
@@ -193,6 +202,9 @@ export function ShelfHangingVineDecor({ side = 'left', variant = 0 }) {
           key={brushState.active ? `vine-brush-${brushState.count}` : 'vine-rest'}
           src={vineSrc}
           alt=""
+          width={isIvy ? 189 : 261}
+          height={260}
+          loading="lazy"
           decoding="async"
           className={`pointer-events-none block w-auto object-contain ${
             brushState.active ? 'diary-vine-brush' : swayClass
@@ -200,7 +212,6 @@ export function ShelfHangingVineDecor({ side = 'left', variant = 0 }) {
           style={{
             height: isIvy ? '108px' : '98px',
             maxWidth: '116px',
-            filter: 'drop-shadow(0 5px 8px rgba(0, 0, 0, 0.34))',
           }}
         />
       </div>
@@ -227,7 +238,7 @@ ShelfHangingVineDecor.propTypes = {
   variant: PropTypes.number,
 };
 
-export function ShelfHorizontalWireVine({ variant = 0 }) {
+export function ShelfHorizontalWireVine({ variant = 0, loading = 'lazy' }) {
   const mirrored = variant % 2 === 1;
   return (
     <div
@@ -239,11 +250,13 @@ export function ShelfHorizontalWireVine({ variant = 0 }) {
         <img
           src={horizontalWireVineImg}
           alt=""
+          width={820}
+          height={170}
+          loading={loading}
           decoding="async"
           className="diary-wire-sway block w-full object-fill"
           style={{
             height: 'clamp(74px, 19vw, 112px)',
-            filter: 'drop-shadow(0 5px 8px rgba(0, 0, 0, 0.36))',
           }}
         />
       </div>
@@ -251,9 +264,12 @@ export function ShelfHorizontalWireVine({ variant = 0 }) {
   );
 }
 
-ShelfHorizontalWireVine.propTypes = { variant: PropTypes.number };
+ShelfHorizontalWireVine.propTypes = {
+  variant: PropTypes.number,
+  loading: PropTypes.oneOf(['lazy', 'eager']),
+};
 
-export function ShelfHangingLights({ variant = 0 }) {
+export function ShelfHangingLights({ variant = 0, loading = 'lazy' }) {
   const mirrored = variant % 2 === 1;
   const [waveState, setWaveState] = useState({ count: 0, active: false });
   const waveTimerRef = useRef(null);
@@ -283,6 +299,9 @@ export function ShelfHangingLights({ variant = 0 }) {
         <img
           src={hangingShelfLightsImg}
           alt=""
+          width={820}
+          height={123}
+          loading={loading}
           decoding="async"
           className="diary-lights-twinkle pointer-events-none block w-full h-full object-fill"
           style={{
@@ -326,7 +345,10 @@ export function ShelfHangingLights({ variant = 0 }) {
   );
 }
 
-ShelfHangingLights.propTypes = { variant: PropTypes.number };
+ShelfHangingLights.propTypes = {
+  variant: PropTypes.number,
+  loading: PropTypes.oneOf(['lazy', 'eager']),
+};
 
 export function ShelfLampDecor() {
   const [isLit, setIsLit] = useState(true);
@@ -385,13 +407,13 @@ export function ShelfLampDecor() {
         key={tugState.active ? `lamp-tug-${tugState.count}` : 'lamp-rest'}
         src={vintageLampImg}
         alt=""
+        width={148}
+        height={270}
+        loading="lazy"
         decoding="async"
         className={`relative block h-full w-auto object-contain ${
           tugState.active ? 'diary-shelf-lamp-tug' : ''
         }`}
-        style={{
-          filter: 'drop-shadow(0 4px 7px rgba(0, 0, 0, 0.36))',
-        }}
       />
     </button>
   );
@@ -476,11 +498,11 @@ export function ShelfCandleDecor() {
       <img
         src={studyCandleImg}
         alt=""
+        width={207}
+        height={230}
+        loading="lazy"
         decoding="async"
         className="relative block h-full w-auto object-contain"
-        style={{
-          filter: 'drop-shadow(0 4px 7px rgba(0, 0, 0, 0.36))',
-        }}
       />
       {isLit && (
         <span
@@ -602,12 +624,14 @@ export function ShelfCatDecor({ height = 60 }) {
         key={petBurst.active ? `cat-pet-${petBurst.count}` : 'cat-breathe'}
         src={libraryCatImg}
         alt=""
+        width={250}
+        height={159}
+        loading="lazy"
         decoding="async"
         className={`relative block h-full w-auto object-contain ${
           petBurst.active ? 'diary-cat-pet' : 'diary-cat-breathe'
         }`}
         style={{
-          filter: 'drop-shadow(0 4px 7px rgba(0, 0, 0, 0.36))',
           transformOrigin: '50% 92%',
         }}
       />
@@ -654,7 +678,6 @@ export function ShelfBookStackDecor({ sampleBooks = [] }) {
     <div
       aria-hidden="true"
       className="shrink-0 flex flex-col items-center justify-end pointer-events-none select-none"
-      style={{ filter: 'drop-shadow(0 5px 8px rgba(0, 0, 0, 0.45))' }}
     >
       {layers.map((layer, idx) => {
         const fontSize =
@@ -676,8 +699,11 @@ export function ShelfBookStackDecor({ sampleBooks = [] }) {
             <img
               src={bookCoverTextureImg}
               alt=""
-              className="absolute inset-0 w-full h-full object-cover opacity-55"
-              style={{ mixBlendMode: 'soft-light' }}
+              width={276}
+              height={454}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 w-full h-full object-cover opacity-20"
             />
             <span className="relative z-10 w-[1.5px] h-3 opacity-60 shrink-0 rounded-full" style={{ background: '#DFBA74' }} />
             <span
@@ -709,7 +735,6 @@ export function ShelfBookTreeDecor() {
     <div
       aria-hidden="true"
       className="shrink-0 flex flex-col items-center justify-end pointer-events-none select-none"
-      style={{ filter: 'drop-shadow(0 4px 6px rgba(0, 0, 0, 0.34))' }}
     >
       <BsStarFill className="w-4 h-4 mb-0.5" style={{ color: '#D7B060' }} />
       {tiers.map((tier, idx) => (
@@ -738,7 +763,6 @@ export function ShelfReadingClockDecor({ totalBooks }) {
     <div
       aria-hidden="true"
       className="shrink-0 flex flex-col items-center pointer-events-none select-none"
-      style={{ filter: 'drop-shadow(0 6px 10px rgba(0, 0, 0, 0.48))' }}
     >
       <div
         className="relative w-[100px] h-[74px] rounded-[12px] p-[4px] flex flex-col"
@@ -758,8 +782,11 @@ export function ShelfReadingClockDecor({ totalBooks }) {
           <img
             src={bookCoverTextureImg}
             alt=""
-            className="absolute inset-0 w-full h-full object-cover opacity-35"
-            style={{ mixBlendMode: 'soft-light' }}
+            width={276}
+            height={454}
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 w-full h-full object-cover opacity-15"
           />
           <div className="relative z-10 flex items-center justify-between text-[7.5px] font-bold uppercase tracking-[0.14em]" style={{ color: '#DFBA74' }}>
             <span>Library</span>
@@ -784,7 +811,7 @@ export function ShelfReadingClockDecor({ totalBooks }) {
 
 ShelfReadingClockDecor.propTypes = { totalBooks: PropTypes.number.isRequired };
 
-export function ShelfPlankBar({ finish, plankStyle, fullBleed = false }) {
+export function ShelfPlankBar({ finish, plankStyle, fullBleed = false, loading = 'lazy' }) {
   const { diaryTheme } = useDiaryTheme();
   const art = resolveShelfPlankArt(finish?.id, diaryTheme);
 
@@ -804,6 +831,7 @@ export function ShelfPlankBar({ finish, plankStyle, fullBleed = false }) {
         <img
           src={art.src}
           alt=""
+          loading={loading}
           decoding="async"
           className={`block w-full h-full pointer-events-none select-none ${
             art.fit === 'fill' ? 'object-fill' : 'object-cover object-center'
@@ -835,6 +863,7 @@ ShelfPlankBar.propTypes = {
   finish: PropTypes.object,
   plankStyle: PropTypes.object,
   fullBleed: PropTypes.bool,
+  loading: PropTypes.oneOf(['lazy', 'eager']),
 };
 
 function renderDecorItem(propId, { rowBooks, totalBooks }) {
@@ -842,19 +871,19 @@ function renderDecorItem(propId, { rowBooks, totalBooks }) {
     case 'plant':
       return <ShelfPlantDecor key="plant" />;
     case 'fern':
-      return <PaintedShelfSprite key="fern" src={pottedFernImg} height={102} maxWidth={102} sway />;
+      return <PaintedShelfSprite key="fern" src={pottedFernImg} height={102} maxWidth={102} intrinsicWidth={261} intrinsicHeight={260} sway />;
     case 'candle':
       return <ShelfCandleDecor key="candle" />;
     case 'lamp':
       return <ShelfLampDecor key="lamp" />;
     case 'hourglass':
-      return <PaintedShelfSprite key="hourglass" src={brassHourglassImg} height={90} maxWidth={60} />;
+      return <PaintedShelfSprite key="hourglass" src={brassHourglassImg} height={90} maxWidth={60} intrinsicWidth={144} intrinsicHeight={230} />;
     case 'teacup':
-      return <PaintedShelfSprite key="teacup" src={ceramicMugImg} height={60} maxWidth={82} />;
+      return <PaintedShelfSprite key="teacup" src={ceramicMugImg} height={60} maxWidth={82} intrinsicWidth={230} intrinsicHeight={175} />;
     case 'cat':
       return <ShelfCatDecor key="cat" />;
     case 'owl':
-      return <PaintedShelfSprite key="owl" src={libraryOwlImg} height={86} maxWidth={54} />;
+      return <PaintedShelfSprite key="owl" src={libraryOwlImg} height={86} maxWidth={54} intrinsicWidth={122} intrinsicHeight={230} />;
     case 'booktree':
       return <ShelfBookTreeDecor key="booktree" />;
     case 'stack':
@@ -883,6 +912,10 @@ export function ShelfDecorPreview({ propId }) {
       <img
         src={PREVIEW_IMAGES[propId]}
         alt=""
+        width={32}
+        height={32}
+        loading="lazy"
+        decoding="async"
         aria-hidden="true"
         className="w-8 h-8 object-contain"
       />
@@ -1116,6 +1149,8 @@ function getPullClass(pullState) {
 const SpineBookButton = React.memo(function SpineBookButton({
   book,
   delay,
+  animateEnter = false,
+  loading = 'lazy',
   spineStyle = 'cover-wrap',
   pullState = null,
   onPickBook,
@@ -1146,7 +1181,7 @@ const SpineBookButton = React.memo(function SpineBookButton({
       type="button"
       onClick={() => onPickBook(book)}
       aria-label={`${book.title} by ${book.author || 'Unknown author'}`}
-      className={`diary-book-tactile diary-spine-enter relative shrink-0 flex flex-col items-center justify-between overflow-hidden ${pullClass}`}
+      className={`diary-book-tactile ${animateEnter ? 'diary-spine-enter ' : ''}relative shrink-0 flex flex-col items-center justify-between overflow-hidden ${pullClass}`}
       style={{
         width: `${displayWidth}px`,
         height: `${displayHeight}px`,
@@ -1156,7 +1191,7 @@ const SpineBookButton = React.memo(function SpineBookButton({
         boxShadow: hasRealSpinePhoto
           ? 'inset -1.5px 0 2px rgba(0,0,0,0.3), inset 1px 0 1.5px rgba(255,255,255,0.16), 1px 0 3px rgba(0,0,0,0.34)'
           : 'inset -4px 0 0 rgba(0,0,0,0.22), inset 2px 0 3px rgba(255,255,255,0.14), 2px 0 6px rgba(0,0,0,0.26)',
-        animationDelay: `${delay}ms`,
+        animationDelay: animateEnter && delay > 0 ? `${delay}ms` : undefined,
       }}
     >
       {/* Full top-to-bottom real physical book spine photo */}
@@ -1165,7 +1200,9 @@ const SpineBookButton = React.memo(function SpineBookButton({
           src={realSpineUrl}
           alt=""
           aria-hidden="true"
-          loading="lazy"
+          width={displayWidth}
+          height={displayHeight}
+          loading={loading}
           decoding="async"
           onError={() => {
             markImageFailed(realSpineUrl);
@@ -1188,7 +1225,9 @@ const SpineBookButton = React.memo(function SpineBookButton({
             src={coverUrl}
             alt=""
             aria-hidden="true"
-            loading="lazy"
+            width={displayWidth}
+            height={displayHeight}
+            loading={loading}
             decoding="async"
             onError={() => {
               markImageFailed(coverUrl);
@@ -1294,34 +1333,43 @@ const SpineBookButton = React.memo(function SpineBookButton({
 SpineBookButton.propTypes = {
   book: PropTypes.object.isRequired,
   delay: PropTypes.number.isRequired,
+  animateEnter: PropTypes.bool,
+  loading: PropTypes.oneOf(['lazy', 'eager']),
   spineStyle: PropTypes.oneOf(['cover-wrap', 'cover-clean', 'cloth']),
   pullState: PropTypes.oneOf(['pulled', 'neighbor-left', 'neighbor-right', null]),
   onPickBook: PropTypes.func.isRequired,
 };
 
-const CoverBookButton = React.memo(function CoverBookButton({ book, delay, pullState = null, onPickBook }) {
+const CoverBookButton = React.memo(function CoverBookButton({
+  book,
+  delay,
+  animateEnter = false,
+  loading = 'lazy',
+  pullState = null,
+  onPickBook,
+}) {
   const pullClass = getPullClass(pullState);
   return (
     <button
       type="button"
       onClick={() => onPickBook(book)}
       aria-label={`${book.title} by ${book.author || 'Unknown author'}`}
-      className={`diary-book-tactile diary-spine-enter relative shrink-0 text-left ${pullClass}`}
+      className={`diary-book-tactile ${animateEnter ? 'diary-spine-enter ' : ''}relative shrink-0 text-left ${pullClass}`}
       style={{
-        animationDelay: `${delay}ms`,
+        animationDelay: animateEnter && delay > 0 ? `${delay}ms` : undefined,
         ...(pullState === 'pulled'
           ? { transform: 'translate3d(0, -10px, 0) scale(1.03)', zIndex: 25 }
           : undefined),
       }}
     >
-      <DiaryBookCover book={book} width={88} height={130} compact />
+      <DiaryBookCover book={book} width={88} height={130} loading={loading} compact />
       {book.favorite && (
         <span
           className="absolute top-1.5 left-3 pointer-events-none"
           style={{ color: 'var(--t-favorite)' }}
           aria-label="Favorite"
         >
-          <BsHeartFill className="w-3 h-3 drop-shadow" />
+          <BsHeartFill className="w-3 h-3" />
         </span>
       )}
       {Number(book.rating) > 0 && (
@@ -1340,11 +1388,57 @@ const CoverBookButton = React.memo(function CoverBookButton({ book, delay, pullS
 CoverBookButton.propTypes = {
   book: PropTypes.object.isRequired,
   delay: PropTypes.number.isRequired,
+  animateEnter: PropTypes.bool,
+  loading: PropTypes.oneOf(['lazy', 'eager']),
   pullState: PropTypes.oneOf(['pulled', 'neighbor-left', 'neighbor-right', null]),
   onPickBook: PropTypes.func.isRequired,
 };
 
-export function TactileShelf({
+function PlankViewportGate({ initiallyActive = false, className = '', children }) {
+  const ref = useRef(null);
+  const [isNear, setIsNear] = useState(
+    () => initiallyActive || typeof IntersectionObserver === 'undefined',
+  );
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setIsNear(entry.isIntersecting);
+      },
+      { rootMargin: '220px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`${className}${isNear ? '' : ' diary-plank-paused'}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+PlankViewportGate.propTypes = {
+  initiallyActive: PropTypes.bool,
+  className: PropTypes.string,
+  children: PropTypes.node.isRequired,
+};
+
+function estimateInitialShelfWidth() {
+  if (typeof window === 'undefined') return 344;
+  const maxContainer = Math.min(896, window.innerWidth || 390);
+  const pillarTotal = maxContainer >= 640 ? 44 : 30;
+  return Math.max(240, Math.round(maxContainer - pillarTotal));
+}
+
+export const TactileShelf = React.memo(function TactileShelf({
   rows,
   viewMode = 'spines',
   showDecor = true,
@@ -1363,9 +1457,9 @@ export function TactileShelf({
 }) {
   const { diaryTheme } = useDiaryTheme();
   const shelfRef = useRef(null);
-  const [shelfWidth, setShelfWidth] = useState(344);
+  const [shelfWidth, setShelfWidth] = useState(estimateInitialShelfWidth);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = shelfRef.current;
     if (!el) return undefined;
     const updateWidth = () => {
@@ -1438,15 +1532,41 @@ export function TactileShelf({
             : 'repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 1px, rgba(255, 224, 175, 0.025) 1px 2px, transparent 2px 46px)',
         }}
       />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-20"
-        style={{
-          boxShadow: cabinetArt?.isLightWood
-            ? 'inset 16px 0 22px -8px rgba(45, 28, 14, 0.34), inset -16px 0 22px -8px rgba(45, 28, 14, 0.34), inset 0 16px 22px -10px rgba(45, 28, 14, 0.3), inset 0 -16px 22px -10px rgba(45, 28, 14, 0.28)'
-            : 'inset 18px 0 26px -6px rgba(0, 0, 0, 0.72), inset -18px 0 26px -6px rgba(0, 0, 0, 0.72), inset 0 18px 24px -10px rgba(0, 0, 0, 0.72), inset 0 -18px 24px -10px rgba(0, 0, 0, 0.68)',
-        }}
-      />
+      {/* GPU-cheap directional edge alcove vignettes (replaces full-height 4-sided blurred inset box-shadow) */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20">
+        <span
+          className="absolute inset-y-0 left-0 w-5"
+          style={{
+            background: cabinetArt?.isLightWood
+              ? 'linear-gradient(90deg, rgba(45, 28, 14, 0.22), transparent)'
+              : 'linear-gradient(90deg, rgba(0, 0, 0, 0.48), transparent)',
+          }}
+        />
+        <span
+          className="absolute inset-y-0 right-0 w-5"
+          style={{
+            background: cabinetArt?.isLightWood
+              ? 'linear-gradient(270deg, rgba(45, 28, 14, 0.22), transparent)'
+              : 'linear-gradient(270deg, rgba(0, 0, 0, 0.48), transparent)',
+          }}
+        />
+        <span
+          className="absolute inset-x-0 top-0 h-5"
+          style={{
+            background: cabinetArt?.isLightWood
+              ? 'linear-gradient(180deg, rgba(45, 28, 14, 0.2), transparent)'
+              : 'linear-gradient(180deg, rgba(0, 0, 0, 0.46), transparent)',
+          }}
+        />
+        <span
+          className="absolute inset-x-0 bottom-0 h-5"
+          style={{
+            background: cabinetArt?.isLightWood
+              ? 'linear-gradient(0deg, rgba(45, 28, 14, 0.18), transparent)'
+              : 'linear-gradient(0deg, rgba(0, 0, 0, 0.42), transparent)',
+          }}
+        />
+      </div>
 
       {/* Top carved wooden cabinet crown cornice */}
       <div
@@ -1460,6 +1580,7 @@ export function TactileShelf({
           <img
             src={cabinetArt.src}
             alt=""
+            loading="eager"
             decoding="async"
             className="block w-full h-full object-cover object-top"
           />
@@ -1580,8 +1701,18 @@ export function TactileShelf({
                             ? 'right'
                             : 'left';
 
+                    const isAboveFoldPlank = currentPlankNumber < 2;
+                    const plankLoading = isAboveFoldPlank ? 'eager' : 'lazy';
+                    // Only apply content-visibility: auto when planks have no overflowing hanging vines/lights;
+                    // otherwise its paint/stacking containment clips top-edge vines & tucks them under the next plank.
+                    const canContainPlank = !isAboveFoldPlank && !hasUnderPlankDecor;
+
                     return (
-                      <div key={`${row.id}-plank-${pIdx}`} className="relative">
+                      <PlankViewportGate
+                        key={`${row.id}-plank-${pIdx}`}
+                        initiallyActive={isAboveFoldPlank}
+                        className={`relative${canContainPlank ? ' diary-plank-row' : ''}`}
+                      >
                         <div
                           className={`px-2 sm:px-3.5 flex items-end ${
                             isVeryFirstPlank ? 'pt-1' : hasUnderPlankDecor ? 'pt-4' : 'pt-2.5'
@@ -1610,7 +1741,7 @@ export function TactileShelf({
                                   : -1;
                               return plankBooks.map((book, bookIdx) => {
                                 const id = getBookStableId(book);
-                                const delay = Math.min(bookIdx, 10) * 24;
+                                const delay = isAboveFoldPlank ? Math.min(bookIdx, 6) * 20 : 0;
                                 const marginLeft =
                                   Array.isArray(plank.gapsBefore) && bookIdx > 0
                                     ? `${plank.gapsBefore[bookIdx]}px`
@@ -1640,6 +1771,8 @@ export function TactileShelf({
                                       <CoverBookButton
                                         book={book}
                                         delay={delay}
+                                        animateEnter={isAboveFoldPlank}
+                                        loading={plankLoading}
                                         pullState={pullState}
                                         onPickBook={onPickBook}
                                       />
@@ -1647,6 +1780,8 @@ export function TactileShelf({
                                       <SpineBookButton
                                         book={book}
                                         delay={delay}
+                                        animateEnter={isAboveFoldPlank}
+                                        loading={plankLoading}
                                         spineStyle={spineStyle}
                                         pullState={pullState}
                                         onPickBook={onPickBook}
@@ -1673,7 +1808,7 @@ export function TactileShelf({
 
                         {/* Illustrated Wood Shelf Plank mortised cleanly between Left & Right Cabinet Pillars + Anchored Wires */}
                         <div className="relative">
-                          <ShelfPlankBar finish={finish} plankStyle={plankStyle} fullBleed />
+                          <ShelfPlankBar finish={finish} plankStyle={plankStyle} fullBleed loading={plankLoading} />
                           {/* Subtle mortise-joint shadows where plank meets the vertical cabinet pillars */}
                           <span
                             aria-hidden="true"
@@ -1686,16 +1821,16 @@ export function TactileShelf({
                             style={{ background: 'linear-gradient(270deg, rgba(0,0,0,0.45), transparent)' }}
                           />
                           {!isVeryLastPlank && showWireVine && (
-                            <ShelfHorizontalWireVine variant={currentPlankNumber} />
+                            <ShelfHorizontalWireVine variant={currentPlankNumber} loading={plankLoading} />
                           )}
                           {!isVeryLastPlank && showCornerVines && (
                             <ShelfHangingVineDecor side={vineSide} variant={currentPlankNumber} />
                           )}
                           {!isVeryLastPlank && showLights && (
-                            <ShelfHangingLights variant={currentPlankNumber} />
+                            <ShelfHangingLights variant={currentPlankNumber} loading={plankLoading} />
                           )}
                         </div>
-                      </div>
+                      </PlankViewportGate>
                     );
                   })}
                 </div>
@@ -1717,6 +1852,7 @@ export function TactileShelf({
           <img
             src={cabinetArt.src}
             alt=""
+            loading="lazy"
             decoding="async"
             className="block w-full h-full object-cover object-bottom"
           />
@@ -1724,7 +1860,7 @@ export function TactileShelf({
       </div>
     </div>
   );
-}
+});
 
 TactileShelf.propTypes = {
   rows: PropTypes.arrayOf(

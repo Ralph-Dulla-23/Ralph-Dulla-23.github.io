@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { Suspense, createContext, lazy, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -65,13 +65,41 @@ function DiaryFrame({ children, darkMode, setDarkMode }) {
   const [quickActionOpen, setQuickActionOpen] = useState(false);
   const [firestoreError, setFirestoreError] = useState(null);
   const [toast, setToast] = useState('');
-  const [transitionClass, setTransitionClass] = useState('diary-screen-enter');
 
   const scrollPositions = useRef(new Map());
   const currentRouteRef = useRef(location.pathname);
-  const prevTabRef = useRef(getActiveTab(location.pathname));
   const inAppDepthRef = useRef(0);
   const [lastLibraryPath, setLastLibraryPath] = useState('/app/library/books');
+
+  // Track previous route/tab in state (React's adjusting-state-during-render pattern)
+  // so transitionClass is ready on frame 1 with zero ref reads during render or post-commit swap.
+  const [navState, setNavState] = useState(() => ({
+    route: location.pathname,
+    tab: getActiveTab(location.pathname),
+    transitionClass: 'diary-screen-enter',
+  }));
+  if (navState.route !== location.pathname) {
+    const toTab = getActiveTab(location.pathname);
+    const fromTab = navState.tab;
+    let nextTransition = 'diary-screen-enter';
+    if (fromTab === 'home' && toTab === 'library') {
+      nextTransition = 'diary-anim-in-zoom';
+    } else if (fromTab && toTab && fromTab !== toTab) {
+      const fromIdx = TAB_ORDER.indexOf(fromTab);
+      const toIdx = TAB_ORDER.indexOf(toTab);
+      nextTransition = toIdx > fromIdx ? 'diary-anim-in-r' : 'diary-anim-in-l';
+    }
+    setNavState({ route: location.pathname, tab: toTab, transitionClass: nextTransition });
+    if (
+      (location.pathname === '/app/library/books' || location.pathname === '/app/library/games') &&
+      lastLibraryPath !== location.pathname
+    ) {
+      setLastLibraryPath(location.pathname);
+    }
+  }
+  const transitionClass = navState.transitionClass;
+
+  const notify = useCallback((msg) => setToast(msg), []);
 
   // Keep App-level darkMode strictly synchronized with the active Diary theme so
   // switching themes in Settings or Header never leaves html.dark stuck ON/OFF.
@@ -96,9 +124,9 @@ function DiaryFrame({ children, darkMode, setDarkMode }) {
       setTitle,
       transitionClass,
       routeKey: location.pathname,
-      notify: (msg) => setToast(msg),
+      notify,
     }),
-    [transitionClass, location.pathname],
+    [transitionClass, location.pathname, notify],
   );
 
   useEffect(() => {
@@ -110,27 +138,10 @@ function DiaryFrame({ children, darkMode, setDarkMode }) {
   useEffect(() => scheduleDiaryWarmup(), []);
 
   useEffect(() => {
-    if (location.pathname === '/app/library/books' || location.pathname === '/app/library/games') {
-      queueMicrotask(() => setLastLibraryPath(location.pathname));
-    }
     const previousRoute = currentRouteRef.current;
     if (previousRoute !== location.pathname) {
       inAppDepthRef.current += 1;
       scrollPositions.current.set(previousRoute, window.scrollY);
-      const fromTab = prevTabRef.current;
-      const toTab = getActiveTab(location.pathname);
-
-      if (fromTab === 'home' && toTab === 'library') {
-        setTransitionClass('diary-anim-in-zoom');
-      } else if (fromTab && toTab && fromTab !== toTab) {
-        const fromIdx = TAB_ORDER.indexOf(fromTab);
-        const toIdx = TAB_ORDER.indexOf(toTab);
-        setTransitionClass(toIdx > fromIdx ? 'diary-anim-in-r' : 'diary-anim-in-l');
-      } else {
-        setTransitionClass('diary-screen-enter');
-      }
-
-      prevTabRef.current = toTab;
       currentRouteRef.current = location.pathname;
       window.scrollTo({ top: scrollPositions.current.get(location.pathname) || 0, behavior: 'instant' });
       setQuickActionOpen(false);

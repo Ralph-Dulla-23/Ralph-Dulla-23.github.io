@@ -167,7 +167,7 @@
   color: var(--diary-ink);
   background: var(--diary-paper);
   font-kerning: normal;
-  text-rendering: optimizeLegibility;
+  text-rendering: auto;
 }
 .diary-app.dark {
   --diary-accent: #75b6d1;

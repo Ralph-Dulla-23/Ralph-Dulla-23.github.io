@@ -1080,6 +1080,7 @@ const GamesPage = ({ darkMode, setDarkMode }) => {
               <img
                 src={cabinetArt.src}
                 alt=""
+                loading="eager"
                 decoding="async"
                 className="block w-full h-full object-cover object-top"
               />
@@ -1311,6 +1312,7 @@ const GamesPage = ({ darkMode, setDarkMode }) => {
               <img
                 src={cabinetArt.src}
                 alt=""
+                loading="lazy"
                 decoding="async"
                 className="block w-full h-full object-cover object-bottom"
               />

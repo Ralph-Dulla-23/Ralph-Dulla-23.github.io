@@ -424,6 +424,26 @@ const CURATED_SPINES = [
   },
 ];
 
+const SPINES_BY_ID = new Map();
+const SPINES_BY_EXACT_TITLE = new Map();
+const SPINES_PREFIX_ENTRIES = [];
+
+for (const entry of CURATED_SPINES) {
+  if (Array.isArray(entry.ids)) {
+    for (const id of entry.ids) {
+      const key = String(id).trim().toLowerCase();
+      if (key && !SPINES_BY_ID.has(key)) SPINES_BY_ID.set(key, entry);
+    }
+  }
+  if (Array.isArray(entry.match)) {
+    for (const rawKey of entry.match) {
+      const key = normalizeSpineTitle(rawKey);
+      if (key && !SPINES_BY_EXACT_TITLE.has(key)) SPINES_BY_EXACT_TITLE.set(key, entry);
+      if (key) SPINES_PREFIX_ENTRIES.push({ key: `${key} `, entry });
+    }
+  }
+}
+
 export function resolveBookRealSpine(book) {
   if (!book) return null;
   // User explicitly saved a custom uploaded/URL spine photo
@@ -439,24 +459,39 @@ export function resolveBookRealSpine(book) {
   if (book?.spine?.disableCuratedSpine) return null;
 
   const bookId = String(book.id || '').trim().toLowerCase();
-  const norm = normalizeSpineTitle(book.title);
-
-  for (const entry of CURATED_SPINES) {
-    if (bookId && entry.ids?.some((id) => String(id).toLowerCase() === bookId)) {
+  if (bookId) {
+    const byId = SPINES_BY_ID.get(bookId);
+    if (byId) {
       return {
-        imageUrl: entry.imageUrl,
-        width: entry.width,
-        height: entry.height,
+        imageUrl: byId.imageUrl,
+        width: byId.width,
+        height: byId.height,
         isCurated: true,
       };
     }
-    if (norm && entry.match.some((key) => norm === key || norm.startsWith(`${key} `))) {
+  }
+
+  const norm = normalizeSpineTitle(book.title);
+  if (norm) {
+    const exact = SPINES_BY_EXACT_TITLE.get(norm);
+    if (exact) {
       return {
-        imageUrl: entry.imageUrl,
-        width: entry.width,
-        height: entry.height,
+        imageUrl: exact.imageUrl,
+        width: exact.width,
+        height: exact.height,
         isCurated: true,
       };
+    }
+    for (let i = 0; i < SPINES_PREFIX_ENTRIES.length; i += 1) {
+      const item = SPINES_PREFIX_ENTRIES[i];
+      if (norm.startsWith(item.key)) {
+        return {
+          imageUrl: item.entry.imageUrl,
+          width: item.entry.width,
+          height: item.entry.height,
+          isCurated: true,
+        };
+      }
     }
   }
   return null;
